@@ -11,6 +11,19 @@ if (major < 22 || (major === 22 && minor < 13)) {
   process.exit(1);
 }
 
+// Keep CLI output clean on Node 22 where built-in node:sqlite still emits ExperimentalWarning.
+const originalEmitWarning = process.emitWarning.bind(process);
+process.emitWarning = (warning, ...rest) => {
+  const type = typeof rest[0] === 'string'
+    ? rest[0]
+    : (rest[0] && typeof rest[0] === 'object' ? rest[0].type : warning?.name);
+  const message = typeof warning === 'string' ? warning : String(warning?.message || '');
+  if (type === 'ExperimentalWarning' && /SQLite/i.test(message)) {
+    return;
+  }
+  return originalEmitWarning(warning, ...rest);
+};
+
 const { version } = require('./package.json');
 
 const TOP_USAGE = `00system v${version} - Local Markdown memory vault, Zero housekeeper & quarantine lab
