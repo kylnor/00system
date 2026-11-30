@@ -92,8 +92,14 @@ test('voice catalog validates all 23 templates, structure, size, anti-cosplay bo
   }
 
   // Reject path traversal, filenames, and unknown slugs.
-  for (const bad of ['', '../voice', '../../etc/passwd', 'systems-concierge.md', 'polymaths/systems-concierge', 'unknown-voice', 'JARVIS/..']) {
+  for (const bad of ['', '../voice', '../../etc/passwd', 'systems-concierge.md', 'polymaths/systems-concierge', 'unknown-voice', 'CUSTOM/..']) {
     assert.throws(() => resolveVoicePreset(bad), /Invalid voice preset|Unknown voice preset/);
+  }
+  // Verify column alignment in --text table has >= 2 spaces between every id and name.
+  for (const meta of catalog.voices) {
+    assert.match(textTable, new RegExp(`^  ${meta.id}  +${meta.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} - `, 'm'), `${meta.id} misaligned in text table`);
+    const preset = resolveVoicePreset(meta.id);
+    assert.equal(/\b(comic lore|TV lore|TV characters|espionage lore|sci-fi lore|sci-fi worlds|fantasy lore|period-drama lore|medical robot|fictional butler|fictional superheroes|fictional detectives|fictional military|fictional game|fictional AI|literary character|MacBook Air)\b/i.test(preset.content), false, `${meta.id} leaked stale boundary or personal reference`);
   }
   const shown = showVoice('systems-archivist');
   assert.equal(shown.state, 'ok');
@@ -108,7 +114,7 @@ test('voice init, apply guards, Zero protection, pinned strict vaults, orient bu
   try {
     // 1. Invalid voice on init fails BEFORE creating directory.
     const badVault = path.join(base, 'should-not-exist');
-    assert.throws(() => initialize(badVault, { synth: 'nova', owner: 'alex', voice: '../evil', saveConfig: false }), /Invalid voice preset/);
+    assert.throws(() => initialize(badVault, { synth: 'pilot', owner: 'alex', voice: '../evil', saveConfig: false }), /Invalid voice preset/);
     assert.equal(fs.existsSync(badVault), false);
 
     // 2. Init with synth=zero and voice preset refuses cleanly without creating vault.
@@ -118,15 +124,15 @@ test('voice init, apply guards, Zero protection, pinned strict vaults, orient bu
 
     // 3. Init with valid optional voice writes crew/<synth>/voice.md, keeps crew/zero/voice.md intact, and fits orient 32 KiB budget.
     const voicedVault = path.join(base, 'voiced-vault');
-    const initRes = initialize(voicedVault, { synth: 'nova', owner: 'alex', voice: 'systems-concierge', saveConfig: false });
+    const initRes = initialize(voicedVault, { synth: 'pilot', owner: 'alex', voice: 'systems-concierge', saveConfig: false });
     assert.equal(initRes.voice, 'systems-concierge');
-    assert.match(fs.readFileSync(path.join(voicedVault, 'crew/nova/voice.md'), 'utf8'), /# Voice: Systems Concierge/);
+    assert.match(fs.readFileSync(path.join(voicedVault, 'crew/pilot/voice.md'), 'utf8'), /# Voice: Systems Concierge/);
     assert.match(fs.readFileSync(path.join(voicedVault, 'crew/zero/voice.md'), 'utf8'), /# Zero: voice/);
 
-    const vault = createVault(voicedVault, 'nova');
+    const vault = createVault(voicedVault, 'pilot');
     const oriented = vault.orient();
     assert.ok(Buffer.byteLength(JSON.stringify(oriented), 'utf8') < 32_768);
-    const voiceEntry = oriented.trusted.find(t => t.path === 'crew/nova/voice.md');
+    const voiceEntry = oriented.trusted.find(t => t.path === 'crew/pilot/voice.md');
     assert.ok(voiceEntry);
     assert.match(voiceEntry.text, /Systems Concierge/);
 
@@ -193,26 +199,33 @@ test('voice init, apply guards, Zero protection, pinned strict vaults, orient bu
     assert.equal(JSON.parse(initCli.stdout).voice, 'tactical-copilot');
 
     // Connect new synth with --voice (dry-run then live).
-    const dryConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--synth', 'rowan', '--voice', 'systems-archivist', '--dry-run'], cliEnv);
+    const dryConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--synth', 'builder', '--voice', 'systems-archivist', '--dry-run'], cliEnv);
     assert.equal(dryConn.status, 0, dryConn.stderr);
     const dryJson = JSON.parse(dryConn.stdout);
     assert.equal(dryJson.voice.state, 'dry_run');
     assert.equal(dryJson.voice.voice, 'systems-archivist');
+    assert.equal(dryJson.hooks_state, 'off');
 
-    const liveConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--synth', 'rowan', '--voice', 'systems-archivist'], cliEnv);
+    const liveConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--synth', 'builder', '--voice', 'systems-archivist'], cliEnv);
     assert.equal(liveConn.status, 0, liveConn.stderr);
     assert.equal(JSON.parse(liveConn.stdout).voice.voice, 'systems-archivist');
     assert.equal(JSON.parse(liveConn.stdout).hooks_enabled, false);
+    assert.equal(JSON.parse(liveConn.stdout).hooks_state, 'off');
     const hooksPath = path.join(fakeHome, '.codex', 'hooks.json');
     assert.equal(fs.existsSync(hooksPath), false);
     const captureConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--capture'], cliEnv);
     assert.equal(captureConn.status, 0, captureConn.stderr);
     assert.equal(JSON.parse(captureConn.stdout).hooks_enabled, true);
+    assert.equal(JSON.parse(captureConn.stdout).hooks_state, 'installed');
     assert.ok(fs.existsSync(hooksPath));
-    assert.match(fs.readFileSync(path.join(cliVault, 'crew/rowan/voice.md'), 'utf8'), /# Voice: Systems Archivist/);
+    // Reconnecting without --capture reports hooks_state: 'unchanged' when hooks already exist.
+    const reconnectConn = runCli(['memory', 'connect', 'codex', '--root', cliVault], cliEnv);
+    assert.equal(reconnectConn.status, 0, reconnectConn.stderr);
+    assert.equal(JSON.parse(reconnectConn.stdout).hooks_state, 'unchanged');
+    assert.match(fs.readFileSync(path.join(cliVault, 'crew/builder/voice.md'), 'utf8'), /# Voice: Systems Archivist/);
 
     // Connecting again with a different --voice without --force must fail BEFORE mutating harness config.
-    const conflictConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--synth', 'rowan', '--voice', 'quiet-specialist'], cliEnv);
+    const conflictConn = runCli(['memory', 'connect', 'codex', '--root', cliVault, '--synth', 'builder', '--voice', 'quiet-specialist'], cliEnv);
     assert.notEqual(conflictConn.status, 0);
     assert.match(conflictConn.stderr, /already contains custom or preset content/);
   } finally {
@@ -260,6 +273,7 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
 
     assert.deepEqual(parseHarnessSelection('claude,codex', ['claude', 'codex']), ['claude', 'codex']);
     assert.deepEqual(parseHarnessSelection('skip', ['claude']), []);
+    assert.deepEqual(parseHarnessSelection('', ['claude', 'codex']), []);
     assert.throws(() => parseHarnessSelection('unknown'), /Unknown harness/);
 
     // 2. Full interactive session through simulated terminal streams!
@@ -279,7 +293,7 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
       'y',                                    // Accepts keeping the live vault local
       'sam',                                  // Step 2: owner handle
       'zero',                                 // Step 2: tries 'zero' -> Zero refuses
-      'nova',                                 // Step 2: valid working synth
+      'pilot',                                // Step 2: valid working synth
       'list polymaths',                       // Step 3: browse polymaths group
       'show systems-concierge',                          // Step 3: inspect systems-concierge
       'systems-concierge',                               // Step 3: pick systems-concierge
@@ -312,7 +326,7 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
     assert.equal(result.state, 'completed');
     assert.equal(result.root, expectedLocalVault);
     assert.equal(result.owner, 'sam');
-    assert.equal(result.synth, 'nova');
+    assert.equal(result.synth, 'pilot');
     assert.equal(result.voice, 'systems-concierge');
     assert.equal(result.backup_dir, expectedBackupDir);
     assert.equal(result.backup.state, 'backed_up');
@@ -464,4 +478,83 @@ test('npm pack allowlist ships runtime, templates/voices, docs, and excludes tes
   assert.ok(paths.has('docs/ZERO.md'));
   assert.equal(paths.has('docs/v1-design-and-plan.md'), false);
   assert.equal([...paths].some(p => p.startsWith('tests/')), false, 'tests/ must not be shipped in npm tarball');
+});
+
+test('pre-launch polish: clean stderr without --no-warnings, init cloud guard, default synth skips zero, strict CLI flags, clean brand files', () => {
+  const base = tempDir('00system-polish-test-');
+  try {
+    const fakeHome = path.join(base, 'home');
+    fs.mkdirSync(fakeHome, { mode: 0o700 });
+    const env = { ...process.env, HOME: fakeHome, ZEROSYSTEM_CONFIG: path.join(fakeHome, '.config/00system/config.json') };
+
+    // 1. Bare node index.js invocations (without --no-warnings=ExperimentalWarning) emit zero SQLite ExperimentalWarning noise.
+    for (const args of [['zero', '--help'], ['memory', '--help'], ['voices', 'list', '--text']]) {
+      const res = spawnSync(process.execPath, [INDEX_JS, ...args], { encoding: 'utf8', env });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stderr, '', `Expected clean stderr for \`00system ${args.join(' ')}\`, got: ${res.stderr}`);
+    }
+
+    // 2. `00system init` refuses cloud-synced paths unless --force is passed.
+    const cloudInit = path.join(base, 'Dropbox', 'live-init');
+    const refusedInit = runCli(['init', '--root', cloudInit, '--no-save-config'], env);
+    assert.notEqual(refusedInit.status, 0);
+    assert.match(refusedInit.stderr, /Refusing to initialize a live 00system vault inside Dropbox/);
+    assert.equal(fs.existsSync(cloudInit), false);
+    const forcedInit = runCli(['init', '--root', cloudInit, '--force', '--no-save-config'], env);
+    assert.equal(forcedInit.status, 0, forcedInit.stderr);
+
+    // 3. `connectHarness` never defaults to caller `zero` even if `zero` is first in registrations.json.
+    const zeroFirstVault = path.join(base, 'zero-first');
+    initialize(zeroFirstVault, { synth: 'zero', owner: 'alex', saveConfig: false });
+    const connZeroFirst = runCli(['memory', 'connect', 'codex', '--root', zeroFirstVault, '--dry-run'], env);
+    assert.equal(connZeroFirst.status, 0, connZeroFirst.stderr);
+    assert.equal(JSON.parse(connZeroFirst.stdout).caller, 'assistant');
+
+    // 4. `setup --yes --connect ""` skips connections instead of connecting every detected harness.
+    fs.mkdirSync(path.join(fakeHome, '.codex'), { mode: 0o700 });
+    const emptyConnectVault = path.join(base, 'empty-connect');
+    const emptyConnect = runCli(['setup', '--yes', '--json', '--root', emptyConnectVault, '--connect', '', '--no-schedule'], env);
+    assert.equal(emptyConnect.status, 0, emptyConnect.stderr);
+    assert.deepEqual(JSON.parse(emptyConnect.stdout).connected, []);
+
+    // 5. Strict CLI flag validation rejects unknown flags in `memory`, cross-subcommand flags in `lab`, and prototype-name actions.
+    const badMemFlag = runCli(['memory', 'health', '--root', emptyConnectVault, '--typo', 'foo'], env);
+    assert.notEqual(badMemFlag.status, 0);
+    assert.match(badMemFlag.stderr, /Unknown option for `00system memory health`: --typo/);
+
+    const protoMem = runCli(['memory', 'constructor', '--x'], env);
+    assert.notEqual(protoMem.status, 0);
+    assert.match(protoMem.stderr, /Unknown memory command: constructor/);
+
+    const protoLab = runCli(['lab', 'constructor', '--x'], env);
+    assert.notEqual(protoLab.status, 0);
+    assert.match(protoLab.stderr, /Unknown lab command: constructor/);
+
+    const badLabInspect = runCli(['lab', 'inspect', '--net', emptyConnectVault], env);
+    assert.notEqual(badLabInspect.status, 0);
+    assert.match(badLabInspect.stderr, /Unknown option for `00system lab inspect`: --net/);
+
+    const badLabShell = runCli(['lab', 'shell', '--json', emptyConnectVault], env);
+    assert.notEqual(badLabShell.status, 0);
+    assert.match(badLabShell.stderr, /Unknown option for `00system lab shell`: --json/);
+
+    // 5b. Commands that actually load `node:sqlite` also emit empty stderr without `--no-warnings=ExperimentalWarning`.
+    for (const args of [
+      ['memory', 'health', '--root', emptyConnectVault],
+      ['zero', 'orient', '--root', emptyConnectVault],
+    ]) {
+      const res = spawnSync(process.execPath, [INDEX_JS, ...args], { encoding: 'utf8', env });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stderr, '', `Expected clean stderr for SQLite-backed \`00system ${args.join(' ')}\`, got: ${res.stderr}`);
+    }
+
+    // 6. Brand text assets have zero em-dashes, zero Factory leftovers, and zero ~/00-system paths.
+    for (const rel of ['brand/BRAND-GUIDE.md', 'brand/tokens.json', 'brand/brand-sheet.html', 'brand/svg/00system-og-card.svg']) {
+      const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+      assert.equal(text.includes('\u2014'), false, `${rel} contains an em-dash`);
+      assert.equal(/\bFactory\b|~\/00-system/i.test(text), false, `${rel} still contains stale Factory or ~/00-system copy`);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

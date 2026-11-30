@@ -36,7 +36,7 @@ test('init scaffolds vault, .gitignore, shared.md, worker caller, and persists d
   process.env['ZEROSYSTEM_CONFIG'] = cfgFile;
 
   try {
-    const res = initialize(vaultRoot, { synth: 'rowan', owner: 'owner' });
+    const res = initialize(vaultRoot, { synth: 'builder', owner: 'owner' });
     assert.equal(res.state, 'initialized');
     assert.equal(res.mode, 'local');
     assert.equal(resolveVaultRoot(), vaultRoot);
@@ -44,8 +44,8 @@ test('init scaffolds vault, .gitignore, shared.md, worker caller, and persists d
     assert.ok(fs.existsSync(path.join(vaultRoot, '.gitignore')));
     assert.match(fs.readFileSync(path.join(vaultRoot, '.gitignore'), 'utf8'), /\.00system\//);
     assert.ok(fs.existsSync(path.join(vaultRoot, 'crew/shared.md')));
-    assert.ok(fs.existsSync(path.join(vaultRoot, 'crew/rowan/soul.md')));
-    assert.ok(fs.existsSync(path.join(vaultRoot, 'crew/rowan/voice.md')));
+    assert.ok(fs.existsSync(path.join(vaultRoot, 'crew/builder/soul.md')));
+    assert.ok(fs.existsSync(path.join(vaultRoot, 'crew/builder/voice.md')));
 
     const health = checkVault(vaultRoot, false);
     assert.equal(health.state, 'ready');
@@ -62,17 +62,17 @@ test('orient loads live shared.md + synth identity without pinning, skips person
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'oracle', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'reviewer', owner: 'owner', saveConfig: false });
 
-    const oracle = createVault(vaultRoot, 'oracle');
-    const o1 = oracle.orient();
+    const reviewer = createVault(vaultRoot, 'reviewer');
+    const o1 = reviewer.orient();
     assert.equal(o1.worker, false);
-    assert.deepEqual(o1.trusted.map(t => t.path), ['crew/shared.md', 'crew/oracle/soul.md', 'crew/oracle/voice.md']);
+    assert.deepEqual(o1.trusted.map(t => t.path), ['crew/shared.md', 'crew/reviewer/soul.md', 'crew/reviewer/voice.md']);
     assert.equal(o1.trusted[0].pinned, false);
 
     // Editing soul.md works live with zero rehash friction in local mode.
-    fs.writeFileSync(path.join(vaultRoot, 'crew/oracle/soul.md'), '# Updated Soul\n\nDirect and sharp.\n');
-    const o2 = oracle.orient();
+    fs.writeFileSync(path.join(vaultRoot, 'crew/reviewer/soul.md'), '# Updated Soul\n\nDirect and sharp.\n');
+    const o2 = reviewer.orient();
     assert.match(o2.trusted[1].text, /Updated Soul/);
     assert.notEqual(o2.trusted[1].version, o1.trusted[1].version);
 
@@ -84,11 +84,11 @@ test('orient loads live shared.md + synth identity without pinning, skips person
 
     // Opt-in pin detects unexpected edits; pin --clear restores live edits.
     pinIdentities(vaultRoot, { clear: false });
-    fs.writeFileSync(path.join(vaultRoot, 'crew/oracle/soul.md'), '# Tampered Soul\n');
-    assert.throws(() => oracle.orient(), /does not match its pinned version/);
+    fs.writeFileSync(path.join(vaultRoot, 'crew/reviewer/soul.md'), '# Tampered Soul\n');
+    assert.throws(() => reviewer.orient(), /does not match its pinned version/);
 
     pinIdentities(vaultRoot, { clear: true });
-    const o3 = oracle.orient();
+    const o3 = reviewer.orient();
     assert.match(o3.trusted[1].text, /Tampered Soul/);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
@@ -99,8 +99,8 @@ test('recall_log rejects spoofed provenance fields, stamps mcp_recall_log/unatte
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
-    const vault = createVault(vaultRoot, 'rowan');
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
+    const vault = createVault(vaultRoot, 'builder');
 
     // Schema must reject any attempt by a model to spoof provenance fields.
     assert.throws(() => checked(mcpInput.recall_log, {
@@ -160,12 +160,12 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
 
     // 1. Subagent / worker drop at the door.
     const workerSkip = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: { hook_event_name: 'UserPromptSubmit', session_id: 's1', prompt: 'Subagent task' },
       env: { 'ZEROSYSTEM_WORKER': '1' },
     });
@@ -174,7 +174,7 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
 
     const subagentSkip = acceptLocalCapture(vaultRoot, {
       harness: 'claude',
-      caller: 'oracle',
+      caller: 'reviewer',
       payload: { hook_event_name: 'Stop', session_id: 's1', subagent_id: 'sub-1', last_assistant_message: 'done' },
       env: {},
     });
@@ -183,7 +183,7 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
     // 2. Real turn pair: UserPromptSubmit -> in_flight, Stop -> complete in SAME file.
     const staged = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-real-1',
@@ -198,7 +198,7 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
 
     const completed = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-real-1',
@@ -215,7 +215,7 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
     // Re-fired Stop updates same file in place.
     const updated = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-real-1',
@@ -229,20 +229,20 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
 
     const fileContent = fs.readFileSync(path.join(vaultRoot, staged.path), 'utf8');
     assert.match(fileContent, /## User/);
-    assert.match(fileContent, /## Assistant \(rowan\)/);
+    assert.match(fileContent, /## Assistant \(builder\)/);
     assert.match(fileContent, /Updated final reply/);
 
     // 3. Trivial ack pair ("ok" + "Sounds good!") is removed from sources/events/ after Stop.
     const trivialStage = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-real-1', prompt: 'ok thanks' },
       env: {},
     });
     assert.ok(fs.existsSync(path.join(vaultRoot, trivialStage.path)));
     const trivialStop = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: { hook_event_name: 'Stop', session_id: 'sess-real-1', last_assistant_message: 'You are welcome!' },
       env: {},
     });
@@ -256,13 +256,13 @@ test('paired-turn local capture stages in_flight, finalizes in place, drops suba
     // 4. Short prompt with high-signal reply ("ship it" + long summary) is KEPT!
     const shipStage = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-real-1', prompt: 'ship it' },
       env: {},
     });
     const shipStop = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-real-1',
@@ -285,7 +285,7 @@ test('approveLocal promotes drafts to atlas/ with append-only revision history a
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'oracle', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'reviewer', owner: 'owner', saveConfig: false });
     const draftFile = path.join(base, 'ruling-1.md');
     fs.writeFileSync(draftFile, '# Use SQLite WAL mode\n\nAll vault connections enforce WAL and 5000ms busy timeout.\n');
 
@@ -309,7 +309,7 @@ test('approveLocal promotes drafts to atlas/ with append-only revision history a
     assert.equal(v2.state, 'approved');
     assert.equal(v2.previous_revision, v1.version);
 
-    const vault = createVault(vaultRoot, 'oracle');
+    const vault = createVault(vaultRoot, 'reviewer');
     const readCurrent = vault.read({ id: 'sqlite-wal' });
     assert.equal(readCurrent.version, v2.version);
     assert.match(readCurrent.quote, /BEGIN IMMEDIATE/);
@@ -350,7 +350,7 @@ test('connect and disconnect preserve Codex TOML comments, unrelated servers, an
   const claudeSettings = path.join(base, 'claude-settings.json');
 
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
     fs.writeFileSync(codexToml, [
       '# Top comment that must survive',
       'model = "gpt-6.2-sol"',
@@ -368,7 +368,7 @@ test('connect and disconnect preserve Codex TOML comments, unrelated servers, an
 
     const conn = connectHarness('codex', {
       root: vaultRoot,
-      synth: 'rowan',
+      synth: 'builder',
       paths: { configPath: codexToml, hooksPath: codexHooks },
     });
     assert.equal(conn.state, 'connected');
@@ -385,7 +385,7 @@ test('connect and disconnect preserve Codex TOML comments, unrelated servers, an
     // Connect is idempotent (no duplicate hooks on second run).
     connectHarness('codex', {
       root: vaultRoot,
-      synth: 'rowan',
+      synth: 'builder',
       paths: { configPath: codexToml, hooksPath: codexHooks },
     });
     const hooksAfter = JSON.parse(fs.readFileSync(codexHooks, 'utf8'));
@@ -409,14 +409,14 @@ test('connect and disconnect preserve Codex TOML comments, unrelated servers, an
     fs.writeFileSync(claudeJson, JSON.stringify({ mcpServers: { memory: { command: 'other-tool', args: [] } } }));
     assert.throws(() => connectHarness('claude', {
       root: vaultRoot,
-      synth: 'oracle',
+      synth: 'reviewer',
       paths: { configPath: claudeJson, hooksPath: claudeSettings },
     }), /does not belong to 00system/);
 
     fs.writeFileSync(claudeJson, JSON.stringify({ mcpServers: { unrelated: { command: 'keep', args: [] } } }));
     connectHarness('claude', {
       root: vaultRoot,
-      synth: 'oracle',
+      synth: 'reviewer',
       paths: { configPath: claudeJson, hooksPath: claudeSettings },
     });
     const cj = JSON.parse(fs.readFileSync(claudeJson, 'utf8'));
@@ -438,8 +438,8 @@ test('backup and restore round-trip verifies checksums and rebuilds FTS5 index; 
   const backupDir = path.join(base, 'backup');
   const restoredRoot = path.join(base, 'restored');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
-    const vault = createVault(vaultRoot, 'rowan');
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
+    const vault = createVault(vaultRoot, 'builder');
     vault.log({ key: 'bk-1', kind: 'note', title: 'Backup test record', body: 'Unique sentinel pineapple-rocket-42.' });
 
     // Group-writable 0664 file in local mode warns in health instead of crashing.
@@ -458,7 +458,7 @@ test('backup and restore round-trip verifies checksums and rebuilds FTS5 index; 
     assert.equal(rs.state, 'restored');
     assert.equal(rs.verified_manifest, true);
 
-    const restoredVault = createVault(restoredRoot, 'rowan');
+    const restoredVault = createVault(restoredRoot, 'builder');
     const found = restoredVault.search({ query: 'pineapple-rocket-42' });
     assert.equal(found.state, 'matched');
   } finally {
@@ -470,8 +470,8 @@ test('concurrent multi-process recall_search and capture succeed cleanly under S
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
-    const vault = createVault(vaultRoot, 'rowan');
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
+    const vault = createVault(vaultRoot, 'builder');
     for (let i = 0; i < 10; i++) {
       vault.log({ key: `seed-${i}`, kind: 'note', title: `Seed ${i}`, body: `Concurrent search target item ${i}.` });
     }
@@ -490,7 +490,7 @@ test('concurrent multi-process recall_search and capture succeed cleanly under S
     }
     for (let i = 0; i < 2; i++) {
       runs.push(new Promise((resolve, reject) => {
-        const p = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', INDEX_JS, 'memory', 'capture', '--root', vaultRoot, '--harness', 'codex', '--caller', 'rowan']);
+        const p = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', INDEX_JS, 'memory', 'capture', '--root', vaultRoot, '--harness', 'codex', '--caller', 'builder']);
         let out = '';
         let err = '';
         p.stdout.on('data', d => { out += d; });
@@ -515,10 +515,10 @@ test('MCP stdio server responds cleanly on JSON-RPC with zero stdout/stderr nois
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
 
     const proc = spawn(process.execPath, [
-      '--no-warnings=ExperimentalWarning', INDEX_JS, 'memory', 'stdio', '--root', vaultRoot, '--caller', 'rowan',
+      '--no-warnings=ExperimentalWarning', INDEX_JS, 'memory', 'stdio', '--root', vaultRoot, '--caller', 'builder',
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
 
     let stderr = '';
@@ -561,7 +561,7 @@ test('MCP stdio server responds cleanly on JSON-RPC with zero stdout/stderr nois
     assert.equal(stderr.trim(), '', `Expected clean stderr, got: ${stderr}`);
     const orientResp = lines.find(m => m.id === 2);
     const payload = JSON.parse(orientResp.result.content[0].text);
-    assert.equal(payload.synth, 'rowan');
+    assert.equal(payload.synth, 'builder');
     assert.equal(payload.trusted[0].path, 'crew/shared.md');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
@@ -574,12 +574,12 @@ test('capture recovers sequence after backup/restore, serializes same-session co
   const backupDir = path.join(base, 'backup');
   const restoredRoot = path.join(base, 'restored');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
 
     // Turn 1 before backup.
     const t1 = acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-resume',
@@ -591,7 +591,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     });
     acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-resume',
@@ -608,7 +608,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Replaying Stop for an ALREADY-COMPLETED turn after backup/restore must update that same file in place (no duplicate).
     const replayStop1 = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-resume',
@@ -626,7 +626,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Resuming the SAME session in the SAME month after restore must allocate seq 0002, preserving turn 1.
     const t2 = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-resume',
@@ -643,7 +643,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Mismatched turn_id on Stop must not overwrite turn-2 AND must not strand turn-2 when its real Stop arrives later.
     const mismatchStop = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-resume',
@@ -659,7 +659,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Matching Stop for turn-2 arriving AFTER the mismatched Stop must still pair cleanly with turn-2.
     const matchedStop = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-resume',
@@ -680,7 +680,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     assert.ok(hugePrompt.length > 40_000 && hugePrompt.length < 60_000);
     const bigStage = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-large',
@@ -693,7 +693,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     assert.equal(bigStage.state, 'staged');
     const bigStop = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-large',
@@ -711,7 +711,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Two pending prompts across backup/restore must recover turn_hash and pair earlier prompt's Stop to the earlier file.
     const pA = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-two-pending',
@@ -723,7 +723,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     });
     const pB = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-two-pending',
@@ -740,7 +740,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
 
     const stopA = acceptLocalCapture(rs2, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-two-pending',
@@ -755,11 +755,11 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     assert.match(fs.readFileSync(path.join(rs2, pA.path), 'utf8'), /Reply specifically for earlier prompt Alpha/);
     assert.match(fs.readFileSync(path.join(rs2, pB.path), 'utf8'), /status: "in_flight"/);
 
-    // CRLF prompt containing a quoted "## Assistant (rowan)" heading must NOT be truncated on Stop.
-    const crlfPrompt = 'First line\r\n\r\n## Assistant (rowan)\r\nQuoted assistant text\r\nTrailing user line must survive';
+    // CRLF prompt containing a quoted "## Assistant (builder)" heading must NOT be truncated on Stop.
+    const crlfPrompt = 'First line\r\n\r\n## Assistant (builder)\r\nQuoted assistant text\r\nTrailing user line must survive';
     const crlfStage = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-crlf',
@@ -771,7 +771,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     });
     const crlfStop = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-crlf',
@@ -793,7 +793,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     restoreVault(bkCrlf, rsCrlf);
     const crlfReplay = acceptLocalCapture(rsCrlf, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-crlf',
@@ -812,7 +812,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Restored LEGACY completed turn (no prompt-len tag) whose old reply quotes "## Assistant (...)" must NOT absorb old reply into User section.
     const legStage = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-legacy-reply',
@@ -824,7 +824,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     });
     acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-legacy-reply',
@@ -844,7 +844,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     restoreVault(bkLeg, rsLeg);
     const legReplay = acceptLocalCapture(rsLeg, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-legacy-reply',
@@ -861,12 +861,12 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Legacy upgrade case: an in_flight record whose state file has an inflated CRLF prompt_len must still preserve the full prompt.
     const upgStage = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-upgrade-crlf',
         turn_id: 'upg-1',
-        prompt: 'Header\n\n## Assistant (rowan)\nQuoted block\nMust survive upgrade',
+        prompt: 'Header\n\n## Assistant (builder)\nQuoted block\nMust survive upgrade',
         event_at: '2026-11-18T11:10:00Z',
       },
       env: {},
@@ -880,7 +880,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     fs.writeFileSync(upgStatePath, JSON.stringify(upgState) + '\n');
     const upgStop = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-upgrade-crlf',
@@ -896,7 +896,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     // Repeated Stop after a filtered trivial ack must stay filtered and create no standalone file.
     const triv = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'sess-ack',
@@ -908,7 +908,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
     });
     const stop1 = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-ack',
@@ -923,7 +923,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
 
     const stop2 = acceptLocalCapture(restoredRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: {
         hook_event_name: 'Stop',
         session_id: 'sess-ack',
@@ -942,7 +942,7 @@ test('capture recovers sequence after backup/restore, serializes same-session co
       raceRuns.push(new Promise((resolve, reject) => {
         const p = spawn(process.execPath, [
           '--no-warnings=ExperimentalWarning', INDEX_JS, 'memory', 'capture',
-          '--root', restoredRoot, '--harness', 'codex', '--caller', 'rowan',
+          '--root', restoredRoot, '--harness', 'codex', '--caller', 'builder',
         ]);
         let out = '';
         let err = '';
@@ -971,7 +971,7 @@ test('capture state enforces vault path confinement and rejects symlinked or for
   const vaultRoot = path.join(base, 'memory');
   const outsideSentinel = path.join(base, 'outside-secret.txt');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
     fs.writeFileSync(outsideSentinel, 'DO_NOT_DELETE_OR_OVERWRITE\n');
 
     const stateDir = path.join(vaultRoot, '.00system', 'capture-state');
@@ -996,7 +996,7 @@ test('capture state enforces vault path confinement and rejects symlinked or for
     fs.symlinkSync(evilJson, stateFile);
     assert.throws(() => acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: { hook_event_name: 'Stop', session_id: 'sess-evil', turn_id: 't1', last_assistant_message: 'ok' },
       env: {},
     }), /Symbolic links|ELOOP|regular files/);
@@ -1019,7 +1019,7 @@ test('capture state enforces vault path confinement and rejects symlinked or for
     }));
     acceptLocalCapture(vaultRoot, {
       harness: 'codex',
-      caller: 'rowan',
+      caller: 'builder',
       payload: { hook_event_name: 'Stop', session_id: 'sess-evil', turn_id: 't1', last_assistant_message: 'ok' },
       env: {},
     });
@@ -1033,8 +1033,8 @@ test('reconciliation preserves moved historical records, detects fast in-place e
   const base = tempDir();
   const vaultRoot = path.join(base, 'memory');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
-    const vault = createVault(vaultRoot, 'rowan');
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
+    const vault = createVault(vaultRoot, 'builder');
 
     const moved = vault.log({
       key: 'hist-move-1',
@@ -1137,7 +1137,7 @@ test('reconciliation preserves moved historical records, detects fast in-place e
     // An atlas-only caller must ALSO reject the colliding atlas record in both search and read without leaking source paths.
     const regFile = path.join(vaultRoot, 'crew/registrations.json');
     const regObj = JSON.parse(fs.readFileSync(regFile, 'utf8'));
-    regObj.callers.push({ name: 'atlas-reader', synth: 'rowan', worker: true, scopes: ['atlas'] });
+    regObj.callers.push({ name: 'atlas-reader', synth: 'builder', worker: true, scopes: ['atlas'] });
     fs.writeFileSync(regFile, JSON.stringify(regObj, null, 2) + '\n');
     const atlasOnly = createVault(vaultRoot, 'atlas-reader');
     const atlasOnlySearch = atlasOnly.search({ query: 'triple-atlas-sentinel-999' });
@@ -1197,7 +1197,7 @@ test('strict mode requires shared pin, filters unattested orient records, and re
   fs.chmodSync(base, 0o700);
   const vaultRoot = path.join(base, 'strict-memory');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', mode: 'strict', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', mode: 'strict', saveConfig: false });
     pinIdentities(vaultRoot, { clear: false });
 
     // Missing policy.shared pin must fail closed in strict mode.
@@ -1206,13 +1206,13 @@ test('strict mode requires shared pin, filters unattested orient records, and re
     const savedSharedPin = reg.shared;
     delete reg.shared;
     fs.writeFileSync(regPath, JSON.stringify(reg, null, 2) + '\n');
-    assert.throws(() => createVault(vaultRoot, 'rowan'), /Strict vault requires pinned SHA-256 for crew\/shared\.md/);
+    assert.throws(() => createVault(vaultRoot, 'builder'), /Strict vault requires pinned SHA-256 for crew\/shared\.md/);
 
     // Restore shared pin and verify strict orient works cleanly.
     reg.shared = savedSharedPin;
     reg.callers.push({
       name: 'keyless-hook',
-      synth: 'rowan',
+      synth: 'builder',
       scopes: ['sources'],
       writer: {
         channel: 'hook',
@@ -1224,7 +1224,7 @@ test('strict mode requires shared pin, filters unattested orient records, and re
     fs.writeFileSync(regPath, JSON.stringify(reg, null, 2) + '\n');
 
     // A valid noncolliding source note in strict mode with an empty Atlas must remain searchable, readable, and ready (never self-collide).
-    const strictVault = createVault(vaultRoot, 'rowan');
+    const strictVault = createVault(vaultRoot, 'builder');
     const strictNote = strictVault.log({
       key: 'strict-search-ok',
       kind: 'note',
@@ -1244,7 +1244,7 @@ test('strict mode requires shared pin, filters unattested orient records, and re
 
     // Place a local owner_cli decision (no signed evidence) in strict vault -> strict orient must quarantine/omit it.
     const localVault = path.join(base, 'local-helper');
-    initialize(localVault, { synth: 'rowan', owner: 'owner', mode: 'local', saveConfig: false });
+    initialize(localVault, { synth: 'builder', owner: 'owner', mode: 'local', saveConfig: false });
     const draft = path.join(base, 'draft.md');
     fs.writeFileSync(draft, '# Local decision\n\nUnsigned local approval.\n');
     const localApproved = approveLocal(localVault, draft, { id: 'unsigned-dec', kind: 'decision', rationale: 'test' });
@@ -1377,7 +1377,7 @@ test('strict mode requires shared pin, filters unattested orient records, and re
     fs.unlinkSync(sharedFile);
     fs.writeFileSync(regPath, JSON.stringify(regNoPin, null, 2) + '\n', { mode: 0o600 });
     fs.chmodSync(regPath, 0o600);
-    assert.throws(() => createVault(vaultRoot, 'rowan'), /Strict vault requires pinned SHA-256/);
+    assert.throws(() => createVault(vaultRoot, 'builder'), /Strict vault requires pinned SHA-256/);
     assert.throws(() => promote(vaultRoot, proposalPath, 'proof-keyless'), /Strict vault requires pinned SHA-256/);
     fs.writeFileSync(sharedFile, savedSharedBody, { mode: 0o600 });
     fs.chmodSync(sharedFile, 0o600);
@@ -1394,7 +1394,7 @@ test('connect and disconnect preserve multiline TOML values, remove quoted memor
   const codexToml = path.join(base, 'config.toml');
   const codexHooks = path.join(base, 'hooks.json');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
 
     const multilineText = 'keep line 1\n\n\n[mcp_servers.memory]\nfake = true\n\n\nkeep line 2';
     fs.writeFileSync(codexToml, [
@@ -1402,7 +1402,7 @@ test('connect and disconnect preserve multiline TOML values, remove quoted memor
       '',
       '[mcp_servers."memory"]',
       `command = ${JSON.stringify(process.execPath)}`,
-      `args = ["--no-warnings=ExperimentalWarning", ${JSON.stringify(INDEX_JS)}, "memory", "stdio", "--root", ${JSON.stringify(vaultRoot)}, "--caller", "rowan"]`,
+      `args = ["--no-warnings=ExperimentalWarning", ${JSON.stringify(INDEX_JS)}, "memory", "stdio", "--root", ${JSON.stringify(vaultRoot)}, "--caller", "builder"]`,
       '',
       '[mcp_servers.other]',
       'url = "https://example.com/mcp"',
@@ -1436,7 +1436,7 @@ test('connect and disconnect preserve multiline TOML values, remove quoted memor
     fs.writeFileSync(codexHooks, '{broken json');
     assert.throws(() => connectHarness('codex', {
       root: vaultRoot,
-      synth: 'rowan',
+      synth: 'builder',
       paths: { configPath: codexToml, hooksPath: codexHooks },
     }), /Failed to parse JSON/);
     assert.equal(fs.readFileSync(codexToml, 'utf8'), beforeToml);
@@ -1453,7 +1453,7 @@ test('approveLocal verifies revision markers, resumes interrupted approval, and 
   const destFail2 = path.join(base, 'dest-bad-gitignore');
   const destUnverified = path.join(base, 'dest-allow-unverified');
   try {
-    initialize(vaultRoot, { synth: 'rowan', owner: 'owner', saveConfig: false });
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
     const draft = path.join(base, 'dec.md');
     fs.writeFileSync(draft, '# Revision test\n\nVersion one body.\n');
     const v1 = approveLocal(vaultRoot, draft, { id: 'rev-test', kind: 'decision', rationale: 'v1' });

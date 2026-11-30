@@ -22,6 +22,19 @@
     "test": "node --no-warnings=ExperimentalWarning --test tests/*.test.cjs"
   },
   "license": "MIT",
+  "author": "Kyle Northup",
+  "homepage": "https://github.com/kylnor/00system#readme",
+  "keywords": [
+    "mcp",
+    "ai-agents",
+    "memory",
+    "markdown",
+    "sqlite",
+    "fts5",
+    "sandbox",
+    "codex",
+    "claude-code"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kylnor/00system.git"
