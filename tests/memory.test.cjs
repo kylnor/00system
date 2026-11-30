@@ -26,59 +26,193 @@ function tempDir(prefix = '00system-test-') {
   return dir;
 }
 
-test('init and setup share the ~/00system-vault default, and a saved vault root is never overridden', () => {
+// Vault-default tests run the CLI under a temp HOME and XDG_CONFIG_HOME so nothing touches the real home.
+function vaultHome(base, name) {
+  const home = path.join(base, name);
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  return {
+    home,
+    cfg: path.join(home, 'xdg', '00system', 'config.json'),
+    legacy: path.join(home, '.00system', 'memory'),
+    fresh: path.join(home, '00system-vault'),
+    run(args, extraEnv = {}) {
+      const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, 'xdg'), ...extraEnv };
+      for (const key of ['ZEROSYSTEM_CONFIG', '00SYSTEM_CONFIG', 'ZEROSYSTEM_VAULT', '00SYSTEM_VAULT']) {
+        if (!(key in extraEnv)) delete env[key];
+      }
+      return spawnSync(process.execPath, ['--no-warnings=ExperimentalWarning', INDEX_JS, ...args], { encoding: 'utf8', env, cwd: home });
+    },
+  };
+}
+
+test('vault default: init and setup share one helper, fresh init lands on ~/00system-vault', () => {
   const { defaultVaultRoot, defaultInitRoot } = require('../lib/config');
   const { defaultInteractiveVaultRoot } = require('../lib/zero/setup');
   const base = tempDir();
-  const cli = (args, home) => {
-    const env = { ...process.env, HOME: home, ZEROSYSTEM_CONFIG: path.join(home, '.config/00system/config.json') };
-    delete env.ZEROSYSTEM_VAULT;
-    delete env['00SYSTEM_VAULT'];
-    delete env.XDG_CONFIG_HOME;
-    return spawnSync(process.execPath, ['--no-warnings=ExperimentalWarning', INDEX_JS, ...args], { encoding: 'utf8', env });
-  };
   try {
-    // One helper: init and the setup wizard resolve the same default.
     const someHome = path.join(base, 'any-home');
     assert.equal(defaultVaultRoot(someHome), path.join(someHome, '00system-vault'));
     assert.equal(defaultInteractiveVaultRoot(someHome), defaultVaultRoot(someHome));
     assert.equal(defaultInitRoot, defaultVaultRoot);
 
-    // Fresh install: bare `init` lands on ~/00system-vault and saves it.
-    const freshHome = path.join(base, 'fresh-home');
-    fs.mkdirSync(freshHome, { mode: 0o700 });
-    const fresh = cli(['init'], freshHome);
+    const h = vaultHome(base, 'fresh-home');
+    const fresh = h.run(['init']);
     assert.equal(fresh.status, 0, fresh.stderr);
-    assert.equal(JSON.parse(fresh.stdout).root, path.join(freshHome, '00system-vault'));
-    const freshCfg = JSON.parse(fs.readFileSync(path.join(freshHome, '.config/00system/config.json'), 'utf8'));
-    assert.equal(freshCfg.vault, path.join(freshHome, '00system-vault'));
-    assert.equal(fs.existsSync(path.join(freshHome, '.00system', 'memory')), false);
+    assert.equal(JSON.parse(fresh.stdout).root, h.fresh);
+    assert.equal(JSON.parse(fs.readFileSync(h.cfg, 'utf8')).vault, h.fresh);
+    assert.equal(fs.existsSync(h.legacy), false);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
 
-    // Existing user: a 0.1.0 config saved ~/.00system/memory. Bare `init` uses the saved root, not the new default.
-    const oldHome = path.join(base, 'old-home');
-    const savedRoot = path.join(oldHome, '.00system', 'memory');
-    fs.mkdirSync(savedRoot, { recursive: true, mode: 0o700 });
-    const cfgFile = path.join(oldHome, '.config/00system/config.json');
-    fs.mkdirSync(path.dirname(cfgFile), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(cfgFile, JSON.stringify({ vault: savedRoot }, null, 2) + '\n', { mode: 0o600 });
-    const first = cli(['init'], oldHome);
+test('vault default: bare init uses a custom saved root, never either default', () => {
+  const base = tempDir();
+  try {
+    const h = vaultHome(base, 'custom-home');
+    const custom = path.join(h.home, 'my-custom-vault');
+    fs.mkdirSync(path.dirname(h.cfg), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(h.cfg, JSON.stringify({ vault: custom }, null, 2) + '\n', { mode: 0o600 });
+
+    const first = h.run(['init']);
     assert.equal(first.status, 0, first.stderr);
-    assert.equal(JSON.parse(first.stdout).root, savedRoot);
-    assert.equal(fs.existsSync(path.join(oldHome, '00system-vault')), false);
-    assert.equal(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).vault, savedRoot);
+    assert.equal(JSON.parse(first.stdout).root, custom);
+    assert.equal(JSON.parse(fs.readFileSync(h.cfg, 'utf8')).vault, custom);
+    assert.equal(fs.existsSync(h.fresh), false);
+    assert.equal(fs.existsSync(h.legacy), false);
 
-    // A rerun refuses the populated saved vault instead of creating ~/00system-vault and repointing config.
-    const cfgBefore = fs.readFileSync(cfgFile, 'utf8');
-    const rerun = cli(['init'], oldHome);
+    // A rerun refuses the populated saved vault and leaves config untouched.
+    const before = fs.readFileSync(h.cfg);
+    const rerun = h.run(['init']);
     assert.equal(rerun.status, 1);
     assert.match(rerun.stderr, /Initialize an empty vault root/);
-    assert.equal(fs.existsSync(path.join(oldHome, '00system-vault')), false);
-    assert.equal(fs.readFileSync(cfgFile, 'utf8'), cfgBefore);
+    assert.deepEqual(fs.readFileSync(h.cfg), before);
+    assert.equal(fs.existsSync(h.fresh), false);
+    assert.equal(fs.existsSync(h.legacy), false);
 
-    // Every other command keeps resolving the saved root.
-    const health = cli(['memory', 'health'], oldHome);
+    const health = h.run(['memory', 'health']);
     assert.equal(health.status, 0, health.stderr);
     assert.equal(JSON.parse(health.stdout).state, 'ready');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('vault default: an env var root is used for the run but never saved over a valid saved root', () => {
+  const base = tempDir();
+  try {
+    for (const envKey of ['ZEROSYSTEM_VAULT', '00SYSTEM_VAULT']) {
+      const h = vaultHome(base, `env-${envKey}`);
+      const saved = path.join(h.home, 'saved-vault');
+      const fromEnv = path.join(h.home, 'env-vault');
+      const setup = h.run(['init', '--root', saved]);
+      assert.equal(setup.status, 0, setup.stderr);
+      const before = fs.readFileSync(h.cfg);
+
+      const run = h.run(['init'], { [envKey]: fromEnv });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(JSON.parse(run.stdout).root, fromEnv);
+      assert.equal(JSON.parse(run.stdout).config, null);
+      assert.deepEqual(fs.readFileSync(h.cfg), before);
+      assert.equal(JSON.parse(fs.readFileSync(h.cfg, 'utf8')).vault, saved);
+
+      // With the env var gone, Memory and Zero still point at the saved vault.
+      const health = h.run(['memory', 'health']);
+      assert.equal(health.status, 0, health.stderr);
+      assert.equal(JSON.parse(health.stdout).state, 'ready');
+      const zero = h.run(['zero']);
+      assert.equal(zero.status, 0, zero.stderr);
+      assert.equal(JSON.parse(zero.stdout).root, saved);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('vault default: an explicit --root is saved even when an env var and a saved root exist', () => {
+  const base = tempDir();
+  try {
+    const h = vaultHome(base, 'explicit-home');
+    const saved = path.join(h.home, 'saved-vault');
+    const explicit = path.join(h.home, 'explicit-vault');
+    assert.equal(h.run(['init', '--root', saved]).status, 0);
+    const run = h.run(['init', '--root', explicit], { ZEROSYSTEM_VAULT: path.join(h.home, 'env-vault') });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(h.cfg, 'utf8')).vault, explicit);
+    assert.equal(fs.existsSync(path.join(h.home, 'env-vault')), false);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('vault default: a malformed config makes bare init refuse and leaves the file byte-identical', () => {
+  const base = tempDir();
+  try {
+    const h = vaultHome(base, 'malformed-home');
+    const custom = path.join(h.home, 'my-custom-vault');
+    assert.equal(h.run(['init', '--root', custom]).status, 0);
+    fs.writeFileSync(h.cfg, '{"vault":' + JSON.stringify(custom) + ',');
+    const before = fs.readFileSync(h.cfg);
+
+    for (const extraEnv of [{}, { ZEROSYSTEM_VAULT: path.join(h.home, 'env-vault') }]) {
+      const run = h.run(['init'], extraEnv);
+      assert.equal(run.status, 1, run.stdout);
+      assert.ok(run.stderr.includes(h.cfg), run.stderr);
+      assert.match(run.stderr, /--root/);
+      assert.deepEqual(fs.readFileSync(h.cfg), before);
+    }
+    assert.equal(fs.existsSync(path.join(h.home, 'env-vault')), false);
+    assert.equal(fs.existsSync(h.fresh), false);
+    assert.equal(fs.existsSync(h.legacy), false);
+    assert.deepEqual(fs.readdirSync(path.dirname(h.cfg)), ['config.json']);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('vault default: missing config plus a populated 0.1.0 vault never creates ~/00system-vault', () => {
+  const base = tempDir();
+  try {
+    const h = vaultHome(base, 'legacy-home');
+    assert.equal(h.run(['init', '--root', h.legacy]).status, 0);
+    fs.rmSync(h.cfg);
+
+    const run = h.run(['init']);
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /Initialize an empty vault root/);
+    assert.equal(fs.existsSync(h.fresh), false);
+    assert.equal(fs.existsSync(h.cfg), false);
+    assert.ok(fs.existsSync(path.join(h.legacy, 'vault.json')));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('vault default: the setup wizard picks a populated 0.1.0 vault when ~/00system-vault is absent', () => {
+  const { defaultVaultRoot } = require('../lib/config');
+  const { defaultInteractiveVaultRoot } = require('../lib/zero/setup');
+  const base = tempDir();
+  try {
+    const h = vaultHome(base, 'wizard-home');
+    assert.equal(h.run(['init', '--root', h.legacy]).status, 0);
+    fs.rmSync(h.cfg);
+    assert.equal(defaultVaultRoot(h.home), h.legacy);
+    assert.equal(defaultInteractiveVaultRoot(h.home), h.legacy);
+
+    const run = h.run(['setup', '--yes', '--json', '--no-schedule', '--connect', 'skip']);
+    assert.equal(run.status, 0, run.stderr);
+    const result = JSON.parse(run.stdout);
+    assert.equal(result.root, h.legacy);
+    assert.equal(result.already_initialized, true);
+    assert.equal(fs.existsSync(h.fresh), false);
+    assert.equal(JSON.parse(fs.readFileSync(h.cfg, 'utf8')).vault, h.legacy);
+
+    // An empty legacy dir, or one beside an existing ~/00system-vault, does not win.
+    const emptyHome = path.join(base, 'empty-legacy');
+    fs.mkdirSync(path.join(emptyHome, '.00system', 'memory'), { recursive: true });
+    assert.equal(defaultVaultRoot(emptyHome), path.join(emptyHome, '00system-vault'));
+    fs.mkdirSync(h.fresh);
+    assert.equal(defaultVaultRoot(h.home), h.fresh);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
