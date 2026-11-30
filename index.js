@@ -31,7 +31,7 @@ const TOP_USAGE = `00system v${version} - Local Markdown memory vault, Zero hous
 Usage:
   00system                               Run Zero's interactive first-time setup (when unconfigured in a terminal)
   00system setup [options]               Run Zero's guided setup wizard anytime (alias: start)
-  00system init [--root <path>] [--synth <name>] [--owner <name>] [--voice <preset>]
+  00system init [--root <path>] [--synth <name>] [--owner <name>] [--voice <preset>] [--strict] [--force]
   00system voices <list|show|apply>      Browse or apply optional voice presets for crew/<synth>/voice.md
   00system memory <command> [options]    Local Markdown vault & MCP server (alias: vault)
   00system zero   <command> [options]    Household manager, daily rounds, doctor & OS schedule

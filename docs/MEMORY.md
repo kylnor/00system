@@ -35,7 +35,7 @@ Every `00system memory` subcommand resolves the vault root in order:
 
 | Command | Purpose |
 |---|---|
-| `00system init [--root <path>] [--synth <name>] [--owner <name>] [--force]` | Initialize vault, templates, `.gitignore`, and default config pointer (refuses cloud-synced paths without `--force`) |
+| `00system init [--root <path>] [--synth <name>] [--owner <name>] [--voice <preset>] [--strict] [--force]` | Initialize vault, templates, `.gitignore`, and default config pointer (refuses cloud-synced paths without `--force`) |
 | `00system memory connect <codex\|claude\|antigravity> [--synth <name>] [--capture]` | Register the MCP stdio server, optionally installing local capture hooks for Codex or Claude Code |
 | `00system memory disconnect <codex\|claude\|antigravity>` | Surgically remove only 00system MCP & hook entries |
 | `00system memory stdio --caller <name>` | Run MCP stdio server (`orient`, `recall_search`, `recall_read`, `recall_log`) |

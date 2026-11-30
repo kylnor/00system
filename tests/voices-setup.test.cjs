@@ -517,10 +517,18 @@ test('pre-launch polish: clean stderr without --no-warnings, init cloud guard, d
     assert.equal(emptyConnect.status, 0, emptyConnect.stderr);
     assert.deepEqual(JSON.parse(emptyConnect.stdout).connected, []);
 
-    // 5. Strict CLI flag validation rejects unknown flags in `memory` and cross-subcommand flags in `lab`.
+    // 5. Strict CLI flag validation rejects unknown flags in `memory`, cross-subcommand flags in `lab`, and prototype-name actions.
     const badMemFlag = runCli(['memory', 'health', '--root', emptyConnectVault, '--typo', 'foo'], env);
     assert.notEqual(badMemFlag.status, 0);
     assert.match(badMemFlag.stderr, /Unknown option for `00system memory health`: --typo/);
+
+    const protoMem = runCli(['memory', 'constructor', '--x'], env);
+    assert.notEqual(protoMem.status, 0);
+    assert.match(protoMem.stderr, /Unknown memory command: constructor/);
+
+    const protoLab = runCli(['lab', 'constructor', '--x'], env);
+    assert.notEqual(protoLab.status, 0);
+    assert.match(protoLab.stderr, /Unknown lab command: constructor/);
 
     const badLabInspect = runCli(['lab', 'inspect', '--net', emptyConnectVault], env);
     assert.notEqual(badLabInspect.status, 0);
@@ -529,6 +537,16 @@ test('pre-launch polish: clean stderr without --no-warnings, init cloud guard, d
     const badLabShell = runCli(['lab', 'shell', '--json', emptyConnectVault], env);
     assert.notEqual(badLabShell.status, 0);
     assert.match(badLabShell.stderr, /Unknown option for `00system lab shell`: --json/);
+
+    // 5b. Commands that actually load `node:sqlite` also emit empty stderr without `--no-warnings=ExperimentalWarning`.
+    for (const args of [
+      ['memory', 'health', '--root', emptyConnectVault],
+      ['zero', 'orient', '--root', emptyConnectVault],
+    ]) {
+      const res = spawnSync(process.execPath, [INDEX_JS, ...args], { encoding: 'utf8', env });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stderr, '', `Expected clean stderr for SQLite-backed \`00system ${args.join(' ')}\`, got: ${res.stderr}`);
+    }
 
     // 6. Brand text assets have zero em-dashes, zero Factory leftovers, and zero ~/00-system paths.
     for (const rel of ['brand/BRAND-GUIDE.md', 'brand/tokens.json', 'brand/brand-sheet.html', 'brand/svg/00system-og-card.svg']) {
