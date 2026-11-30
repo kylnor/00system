@@ -1,0 +1,29 @@
+/* 00system ("Double Zero System") Brand Tokens */
+:root {
+  --z0-obsidian: #0C0D0F;
+  --z0-ink: #111214;
+  --z0-paper: #F6F5F0;
+  --z0-chalk: #F4F4F2;
+  --z0-vermilion-dark: #E5482E;
+  --z0-vermilion-light: #D9381E;
+  --z0-slate-dark: #A1A1AA;
+  --z0-slate-light: #52525B;
+
+  /* Semantic defaults (light) */
+  --z0-bg: var(--z0-paper);
+  --z0-fg: var(--z0-ink);
+  --z0-accent: var(--z0-vermilion-light);
+  --z0-muted: var(--z0-slate-light);
+
+  --z0-font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif;
+  --z0-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --z0-bg: var(--z0-obsidian);
+    --z0-fg: var(--z0-chalk);
+    --z0-accent: var(--z0-vermilion-dark);
+    --z0-muted: var(--z0-slate-dark);
+  }
+}

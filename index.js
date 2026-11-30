@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+'use strict';
+
+// Check Node version BEFORE loading any module that may touch node:sqlite.
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
+  process.stderr.write(
+    `00system requires Node.js >= 22.13.0 (found ${process.versions.node}). ` +
+    'Upgrade Node or pass the full path to a Node 22.13+ binary.\n',
+  );
+  process.exit(1);
+}
+
+const { version } = require('./package.json');
+
+const TOP_USAGE = `00system v${version} - Local Markdown memory vault, Zero housekeeper & quarantine lab
+
+Usage:
+  00system                               Run Zero's interactive first-time setup (when unconfigured in a terminal)
+  00system setup [options]               Run Zero's guided setup wizard anytime (alias: start)
+  00system init [--root <path>] [--synth <name>] [--owner <name>] [--voice <preset>]
+  00system voices <list|show|apply>      Browse or apply optional voice presets for crew/<synth>/voice.md
+  00system memory <command> [options]    Local Markdown vault & MCP server (alias: vault)
+  00system zero   <command> [options]    Household manager, daily rounds, doctor & OS schedule
+  00system lab    <command> [options]    Disposable offline quarantine lab
+
+Run \`00system memory --help\`, \`00system zero --help\`, or \`00system lab --help\` for subcommands.
+`;
+
+async function run() {
+  const [command, ...args] = process.argv.slice(2);
+  if (!command) {
+    const { resolveVaultRoot } = require('./lib/config');
+    const configured = resolveVaultRoot();
+    if (!configured && process.stdin.isTTY && process.stdout.isTTY) {
+      const { main } = require('./lib/zero/cli');
+      await main(['setup']);
+      return;
+    }
+    process.stdout.write(TOP_USAGE);
+    if (configured && process.stdout.isTTY) {
+      process.stdout.write(`\nConfigured vault: ${configured}\nRun \`00system setup\` to reconfigure or \`00system zero doctor\` to check health.\n`);
+    }
+    return;
+  }
+  if (command === '--help' || command === '-h') {
+    process.stdout.write(TOP_USAGE);
+    return;
+  }
+  if (command === '--version' || command === '-v') {
+    process.stdout.write(`${version}\n`);
+    return;
+  }
+  if (command === 'setup' || command === 'start') {
+    const { main } = require('./lib/zero/cli');
+    await main(['setup', ...args]);
+    return;
+  }
+  if (command === 'voices') {
+    const { main } = require('./lib/zero/cli');
+    await main(['voices', ...args]);
+    return;
+  }
+  if (command === 'init') {
+    const { main } = require('./lib/vault/cli');
+    await main(['init', ...args]);
+    return;
+  }
+  if (command === 'memory' || command === 'vault') {
+    const { main } = require('./lib/vault/cli');
+    await main(args);
+    return;
+  }
+  if (command === 'zero') {
+    const { main } = require('./lib/zero/cli');
+    await main(args);
+    return;
+  }
+  if (command === 'lab') {
+    const { main } = require('./lib/lab/cli');
+    await main(args);
+    return;
+  }
+  process.stderr.write(`Unknown command: ${command}. Run \`00system --help\`.\n`);
+  process.exitCode = 1;
+}
+
+run().catch(error => {
+  const { publicError } = require('./lib/vault/cli');
+  process.stderr.write(`00system: ${publicError(error)}\n`);
+  process.exitCode = 1;
+});

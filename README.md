@@ -1,0 +1,95 @@
+# 00system
+
+A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.
+
+The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture hooks use POSIX shell syntax. Requires Node.js `>= 22.13.0` (built-in SQLite FTS5) and zero LLM API keys.
+
+## Quick start
+
+```bash
+npm install -g 00system   # or from a local checkout: npm install -g .
+00system
+```
+
+Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, and daily drift checks. Setup skips connections, transcript capture, and backups unless you choose them.
+
+Backups copy the vault as readable files, including any captured conversations. Choosing a cloud folder shares that copy with your sync provider.
+
+For non-interactive / scripted setup:
+
+```bash
+00system init [--root ~/00system-vault] [--synth assistant] [--owner alex] [--voice amalgam]
+```
+
+This creates your local Markdown vault (default `~/.00system/memory`), writes `.gitignore` so derived SQLite caches stay out of Git, scaffolds `crew/shared.md` plus starter `soul.md`/`voice.md` (and `crew/zero/`), and saves your default vault path in `~/.config/00system/config.json`.
+
+### Optional voice catalog
+
+```bash
+# Browse all 23 optional communication registers (keeping plain voice.md or writing your own is always supported)
+00system voices list --text
+00system voices show systems-concierge --text
+00system voices apply systems-concierge [--synth assistant] [--force]
+```
+
+### Connect your AI tools
+
+```bash
+# Connect Memory and restart the selected harness to load it
+00system memory connect codex
+00system memory connect claude
+00system memory connect antigravity
+
+# Opt in to saving prompts and replies locally (Codex or Claude Code)
+00system memory connect codex --capture
+00system memory recent
+00system memory health
+
+# Remove 00system's MCP configuration and hooks
+00system memory disconnect codex
+```
+
+### Inspect untrusted repos, packages, and archives in the Lab
+
+```bash
+# Two-stage disposable offline container (falls back to read-only static scan if Docker/Podman is absent)
+00system lab inspect https://github.com/someone/sketchy-repo
+00system lab inspect ./downloaded.zip
+00system lab inspect ./local-folder --json
+
+# Drop into an offline throwaway container shell (exit destroys everything)
+00system lab shell https://github.com/someone/sketchy-repo
+```
+
+### Daily rounds and Zero (household manager)
+
+```bash
+# Run a zero-token drift check across atlas/, sources/, and crew/ (exit 0 clean, 2 drift)
+00system zero rounds
+
+# Check vault health, rounds, Zero setup, and connected harnesses
+00system zero doctor
+
+# Get a Zero handoff for a fresh thread with terminal access
+00system zero --text
+00system zero orient
+
+# Install the daily OS timer for zero-token rounds (systemd / launchd)
+00system zero schedule on --time 08:00
+```
+
+## Three tools, one small repo
+
+1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, append-only reviewed decisions (`approve`), and verified `backup`/`restore`.
+2. **[`00system zero`](docs/ZERO.md)** - Built-in household manager persona (`crew/zero/{soul,voice}.md`), zero-token daily `rounds` drift checks, `doctor` diagnostics, clean-window handoff prompts, and OS scheduling.
+3. **[`00system lab`](docs/LAB.md)** - Disposable offline quarantine room that catches supply-chain RCE hooks (`.yarnrc.yml`, `.npmrc`, `package.json`, `.cargo/config.toml`, `.devcontainer`), bundled `.git/config` traps, AI-agent instruction/MCP traps (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.gemini/settings.json`, `.mcp.json`), and invisible Unicode steganography.
+
+## Running tests
+
+```bash
+npm test
+```
+
+## License
+
+MIT

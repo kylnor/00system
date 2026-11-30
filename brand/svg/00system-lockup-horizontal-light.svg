@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 272 80" width="1360" height="400" fill="none" role="img" aria-label="00system">
+  <title>00system</title>
+  <defs>
+    <mask id="lh-lt-mono">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000000" stroke-width="4.2"/>
+      <circle cx="32" cy="43.75" r="4.5" fill="#ffffff"/>
+    </mask>
+    <mask id="lh-lt-accent">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="20.25" r="4.7" fill="#000000"/>
+    </mask>
+  </defs>
+  <g transform="translate(8,8)">
+    <path mask="url(#lh-lt-mono)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#111214"/>
+    <path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#D9381E"/>
+    <rect mask="url(#lh-lt-accent)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#D9381E" stroke-width="4.2"/>
+  </g>
+  <text x="86" y="54" fill="#111214" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="42" letter-spacing="-0.035em" style="font-feature-settings:'tnum' 1,'zero' 1">
+    <tspan font-weight="700">00</tspan><tspan font-weight="400" fill-opacity="0.88">system</tspan>
+  </text>
+</svg>

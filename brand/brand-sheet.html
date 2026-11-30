@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>00system — Brand Identity System</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #08090B;
+    color: #F4F4F2;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 36px;
+  }
+  .sheet {
+    max-width: 1528px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 4px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .topbar-left {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .topbar-brand {
+    font-size: 16px;
+    letter-spacing: -0.035em;
+    font-feature-settings: "tnum" 1, "zero" 1;
+  }
+  .topbar-brand b { font-weight: 700; }
+  .topbar-brand span { font-weight: 400; opacity: 0.78; }
+  .mono-label {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #71717A;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .panel {
+    background: #101216;
+    border: 1px solid rgba(255,255,255,0.085);
+    border-radius: 14px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 310px;
+    position: relative;
+    overflow: hidden;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .p-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 10.5px;
+    color: #71717A;
+    letter-spacing: 0.08em;
+  }
+  .p-name {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 10.5px;
+    color: #A1A1AA;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* 01 Cover */
+  .cover-center {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+  }
+  .cover-wm {
+    font-size: 46px;
+    letter-spacing: -0.035em;
+    line-height: 1;
+    font-feature-settings: "tnum" 1, "zero" 1;
+  }
+  .cover-wm b { font-weight: 700; }
+  .cover-wm span { font-weight: 400; opacity: 0.88; }
+  .panel-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 10px;
+    color: #71717A;
+  }
+
+  /* 02 Construction */
+  .geo-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 03 Mark System */
+  .mark-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .m-tile {
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 14px 10px;
+  }
+  .m-dark { background: #0C0D0F; border: 1px solid rgba(255,255,255,0.08); color: #A1A1AA; }
+  .m-light { background: #F6F5F0; border: 1px solid rgba(0,0,0,0.08); color: #52525B; }
+  .m-cap { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace; font-size: 9.5px; letter-spacing: 0.05em; text-transform: uppercase; }
+
+  /* 04 Tagline / Essence */
+  .essence {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 14px;
+  }
+  .essence h1 {
+    font-size: 31px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.18;
+    color: #F4F4F2;
+  }
+  .essence h1 em {
+    font-style: normal;
+    color: #E5482E;
+  }
+  .essence p {
+    font-size: 13px;
+    line-height: 1.5;
+    color: #A1A1AA;
+  }
+
+  /* 05 Color System */
+  .swatches {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .sw {
+    border-radius: 10px;
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 76px;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .sw-name { font-size: 12px; font-weight: 600; }
+  .sw-hex { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace; font-size: 11px; opacity: 0.78; }
+
+  /* 06 Typography */
+  .type-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 16px;
+  }
+  .t-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+  .t-block:last-child { border-bottom: none; padding-bottom: 0; }
+  .t-big { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; }
+  .t-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace; font-size: 18px; color: #E4E4E7; letter-spacing: -0.02em; }
+  .t-meta { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace; font-size: 10px; color: #71717A; }
+
+  /* 07 Web Application */
+  .browser {
+    flex: 1;
+    background: #0C0D0F;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .b-bar {
+    background: #16181D;
+    padding: 8px 11px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+  .b-dots { display: flex; gap: 5px; }
+  .b-dots span { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.2); }
+  .b-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #0C0D0F;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 5px;
+    padding: 3px 9px;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 10px;
+    color: #E4E4E7;
+  }
+  .b-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px 8px;
+  }
+  .b-brand { display: inline-flex; align-items: center; gap: 8px; }
+  .b-wm { font-size: 15px; letter-spacing: -0.035em; font-feature-settings: "tnum" 1, "zero" 1; }
+  .b-wm b { font-weight: 700; }
+  .b-wm span { font-weight: 400; opacity: 0.85; }
+  .b-links { display: flex; gap: 12px; font-size: 11px; color: #71717A; }
+  .b-body {
+    padding: 14px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .b-h { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; max-width: 320px; }
+  .b-cmd {
+    align-self: flex-start;
+    background: #16181D;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px;
+    padding: 6px 11px;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 11px;
+    color: #E4E4E7;
+  }
+
+  /* 08 OS & CLI Surfaces */
+  .os-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    justify-content: center;
+  }
+  .icons-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+  .sq {
+    width: 78px;
+    height: 78px;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+  }
+  .sq-dk { background: #0C0D0F; border: 1px solid rgba(255,255,255,0.16); }
+  .sq-lt { background: #F6F5F0; border: 1px solid rgba(0,0,0,0.1); }
+  .finder-card {
+    background: #16181D;
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 9px;
+    padding: 11px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .f-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace;
+    font-size: 11.5px;
+  }
+  .f-left { display: inline-flex; align-items: center; gap: 8px; color: #F4F4F2; }
+  .f-right { color: #71717A; font-size: 10px; }
+
+  /* 09 Architecture / Pillars & Scale */
+  .sys-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .pillars {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .pil {
+    background: #16181D;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px;
+    padding: 11px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .pil-k { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace; font-size: 9.5px; color: #E5482E; }
+  .pil-n { font-size: 13px; font-weight: 600; }
+  .pil-d { font-size: 10.5px; color: #A1A1AA; line-height: 1.35; }
+  .scale-bar {
+    background: #0C0D0F;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 9px;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sc-item { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .sc-lbl { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace; font-size: 9.5px; color: #71717A; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="topbar">
+    <div class="topbar-left">
+      <div class="topbar-brand"><b>00</b><span>system</span></div>
+      <span class="mono-label">Double Zero System · Brand Identity System v1.0</span>
+    </div>
+    <span class="mono-label">Interlock · Tall 00 in Folio · 00system.com</span>
+  </div>
+
+  <div class="grid">
+    <!-- 01 LOGO COVER -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">01</span><span class="p-name">Primary Lockup</span></div>
+      <div class="cover-center">
+        <svg width="78" height="78" viewBox="0 0 64 64" fill="none">
+          <defs>
+            <mask id="bs-01-m"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.2"/><circle cx="32" cy="43.75" r="4.5" fill="#fff"/></mask>
+            <mask id="bs-01-a"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="4.7" fill="#000"/></mask>
+          </defs>
+          <path mask="url(#bs-01-m)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/>
+          <path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/>
+          <rect mask="url(#bs-01-a)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.2"/>
+        </svg>
+        <div class="cover-wm"><b>00</b><span>system</span></div>
+      </div>
+      <div class="panel-foot"><span>Spoken: Double Zero System</span><span>Lowercase wordmark</span></div>
+    </div>
+
+    <!-- 02 CONSTRUCTION GEOMETRY -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">02</span><span class="p-name">Construction Grid</span></div>
+      <div class="geo-wrap">
+        <svg width="196" height="196" viewBox="0 0 64 64" fill="none">
+          <rect x="6" y="6" width="52" height="52" stroke="rgba(255,255,255,0.14)" stroke-width="0.5" stroke-dasharray="2 2"/>
+          <line x1="32" y1="2" x2="32" y2="62" stroke="rgba(255,255,255,0.12)" stroke-width="0.5"/>
+          <line x1="2" y1="32" x2="62" y2="32" stroke="rgba(255,255,255,0.12)" stroke-width="0.5"/>
+          <line x1="39" y1="3" x2="61" y2="25" stroke="rgba(229,72,46,0.45)" stroke-width="0.6" stroke-dasharray="2 2"/>
+          <path d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" stroke="rgba(244,244,242,0.7)" stroke-width="1"/>
+          <path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="rgba(229,72,46,0.28)" stroke="#E5482E" stroke-width="1"/>
+          <rect x="15" y="18" width="21" height="28" rx="10.5" stroke="#F4F4F2" stroke-width="1.4"/>
+          <rect x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="1.4"/>
+          <circle cx="32" cy="20.25" r="2.2" fill="#0C0D0F" stroke="#F4F4F2" stroke-width="0.9"/>
+          <circle cx="32" cy="43.75" r="2.2" fill="#0C0D0F" stroke="#E5482E" stroke-width="0.9"/>
+        </svg>
+      </div>
+      <div class="panel-foot"><span>52×52 tile · 45° chamfer</span><span>21×28 woven stadia</span></div>
+    </div>
+
+    <!-- 03 MARK VARIANTS -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">03</span><span class="p-name">Mark System</span></div>
+      <div class="mark-grid">
+        <div class="m-tile m-dark">
+          <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+            <defs><mask id="bs-3a-m"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.2"/><circle cx="32" cy="43.75" r="4.5" fill="#fff"/></mask><mask id="bs-3a-a"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="4.7" fill="#000"/></mask></defs>
+            <path mask="url(#bs-3a-m)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-3a-a)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.2"/>
+          </svg>
+          <span class="m-cap">Dark</span>
+        </div>
+        <div class="m-tile m-light">
+          <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+            <defs><mask id="bs-3b-m"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.2"/><circle cx="32" cy="43.75" r="4.5" fill="#fff"/></mask><mask id="bs-3b-a"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="4.7" fill="#000"/></mask></defs>
+            <path mask="url(#bs-3b-m)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#111214"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#D9381E"/><rect mask="url(#bs-3b-a)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#D9381E" stroke-width="4.2"/>
+          </svg>
+          <span class="m-cap">Light</span>
+        </div>
+        <div class="m-tile m-light">
+          <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+            <defs><mask id="bs-3c"><rect width="64" height="64" fill="#fff"/><rect x="28" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.2"/><circle cx="32" cy="20.25" r="4.7" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.2"/><circle cx="32" cy="43.75" r="4.7" fill="#fff"/><path d="M 28,32 V 35.5 A 10.5,10.5 0 0 0 49,35.5 V 32" fill="none" stroke="#000" stroke-width="4.2"/></mask></defs>
+            <path mask="url(#bs-3c)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#111214"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#111214"/>
+          </svg>
+          <span class="m-cap">1-Color</span>
+        </div>
+        <div class="m-tile m-dark">
+          <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+            <defs><mask id="bs-3d-l"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="46.99" r="5.8" fill="#000"/></mask><mask id="bs-3d-r"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="17.01" r="5.8" fill="#000"/></mask></defs>
+            <rect mask="url(#bs-3d-l)" x="10" y="14" width="27" height="36" rx="13.5" stroke="#F4F4F2" stroke-width="5.4"/><rect mask="url(#bs-3d-r)" x="27" y="14" width="27" height="36" rx="13.5" stroke="#E5482E" stroke-width="5.4"/>
+          </svg>
+          <span class="m-cap">Open Glyph</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 04 BRAND ESSENCE -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">04</span><span class="p-name">Brand Essence</span></div>
+      <div class="essence">
+        <h1>Start a fresh AI session <em>without starting over.</em></h1>
+        <p>Plain Markdown memory, human-approved decisions with provenance, and a software factory under one durable name.</p>
+      </div>
+      <div class="panel-foot"><span>Local-first · Plain Markdown</span><span>MIT Licensed</span></div>
+    </div>
+
+    <!-- 05 COLOR SYSTEM -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">05</span><span class="p-name">Color System</span></div>
+      <div class="swatches">
+        <div class="sw" style="background:#0C0D0F;color:#F4F4F2;"><span class="sw-name">Obsidian</span><span class="sw-hex">#0C0D0F</span></div>
+        <div class="sw" style="background:#F6F5F0;color:#111214;"><span class="sw-name">Warm Paper</span><span class="sw-hex">#F6F5F0</span></div>
+        <div class="sw" style="background:#E5482E;color:#FFFFFF;"><span class="sw-name">Signal Vermilion</span><span class="sw-hex">#E5482E</span></div>
+        <div class="sw" style="background:#D9381E;color:#FFFFFF;"><span class="sw-name">Print Vermilion</span><span class="sw-hex">#D9381E</span></div>
+        <div class="sw" style="background:#111214;color:#F4F4F2;"><span class="sw-name">Archival Ink</span><span class="sw-hex">#111214</span></div>
+        <div class="sw" style="background:#F4F4F2;color:#111214;"><span class="sw-name">Chalk</span><span class="sw-hex">#F4F4F2</span></div>
+      </div>
+    </div>
+
+    <!-- 06 TYPOGRAPHY -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">06</span><span class="p-name">Typography</span></div>
+      <div class="type-wrap">
+        <div class="t-block">
+          <div class="t-big">Inter Aa 00</div>
+          <div class="t-meta">Display &amp; UI · Bold 700 / Regular 400 · -0.035em wordmark</div>
+        </div>
+        <div class="t-block">
+          <div class="t-mono" style="font-size:15.5px;">00system vault init --root /path/to/vault</div>
+          <div class="t-meta">JetBrains Mono · CLI, paths, SHA-256 provenance, tokens</div>
+        </div>
+      </div>
+      <div class="panel-foot"><span>Tabular numerals (tnum)</span><span>Lowercase brand copy</span></div>
+    </div>
+
+    <!-- 07 DIGITAL APPLICATION -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">07</span><span class="p-name">Web Application</span></div>
+      <div class="browser">
+        <div class="b-bar">
+          <div class="b-dots"><span></span><span></span><span></span></div>
+          <div class="b-tab">
+            <svg width="12" height="12" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-7a"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="5.2"/><circle cx="32" cy="43.75" r="5.2" fill="#fff"/></mask><mask id="bs-7b"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="5.4" fill="#000"/></mask></defs>
+              <path mask="url(#bs-7a)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-7b)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="5.2"/>
+            </svg>
+            <span>00system.com</span>
+          </div>
+        </div>
+        <div class="b-nav">
+          <div class="b-brand">
+            <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-7c"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.6"/><circle cx="32" cy="43.75" r="4.8" fill="#fff"/></mask><mask id="bs-7d"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="5" fill="#000"/></mask></defs>
+              <path mask="url(#bs-7c)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-7d)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.6"/>
+            </svg>
+            <div class="b-wm"><b>00</b><span>system</span></div>
+          </div>
+          <div class="b-links"><span>Memory</span><span>Factory</span><span>Lab</span></div>
+        </div>
+        <div class="b-body">
+          <div class="b-h">Remember the decision and where it came from.</div>
+          <div class="b-cmd"><span style="color:#E5482E">$</span> 00system vault health --root /path/to/vault</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 08 OS & APP ICONS -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">08</span><span class="p-name">OS &amp; Finder Surfaces</span></div>
+      <div class="os-wrap">
+        <div class="icons-row">
+          <div class="sq sq-dk">
+            <svg width="54" height="54" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-8a"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.3"/><circle cx="32" cy="43.75" r="4.6" fill="#fff"/></mask><mask id="bs-8b"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="4.8" fill="#000"/></mask></defs>
+              <path mask="url(#bs-8a)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-8b)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.3"/>
+            </svg>
+          </div>
+          <div class="sq sq-lt">
+            <svg width="54" height="54" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-8c"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.3"/><circle cx="32" cy="43.75" r="4.6" fill="#fff"/></mask><mask id="bs-8d"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="4.8" fill="#000"/></mask></defs>
+              <path mask="url(#bs-8c)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#111214"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#D9381E"/><rect mask="url(#bs-8d)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#D9381E" stroke-width="4.3"/>
+            </svg>
+          </div>
+        </div>
+        <div class="finder-card">
+          <div class="f-row">
+            <span class="f-left">
+              <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+                <defs><mask id="bs-8e"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="5.2"/><circle cx="32" cy="43.75" r="5.2" fill="#fff"/></mask><mask id="bs-8f"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="5.4" fill="#000"/></mask></defs>
+                <path mask="url(#bs-8e)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-8f)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="5.2"/>
+              </svg>
+              ~/00-system
+            </span>
+            <span class="f-right">Finder pin</span>
+          </div>
+          <div class="f-row">
+            <span class="f-left" style="color:#A1A1AA;padding-left:24px;">atlas/ · sources/ · crew/</span>
+            <span class="f-right">Vault tree</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 09 SYSTEM ARCHITECTURE & SCALE -->
+    <div class="panel">
+      <div class="panel-head"><span class="p-num">09</span><span class="p-name">Architecture &amp; Scale</span></div>
+      <div class="sys-wrap">
+        <div class="pillars">
+          <div class="pil"><span class="pil-k">01</span><span class="pil-n">Memory</span><span class="pil-d">Reviewed Markdown vault</span></div>
+          <div class="pil"><span class="pil-k">02</span><span class="pil-n">Factory</span><span class="pil-d">Build, review &amp; verify</span></div>
+          <div class="pil"><span class="pil-k">03</span><span class="pil-n">Lab</span><span class="pil-d">Inspect repos safely</span></div>
+        </div>
+        <div class="scale-bar">
+          <div class="sc-item">
+            <svg width="44" height="44" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-9a"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.2"/><circle cx="32" cy="43.75" r="4.5" fill="#fff"/></mask><mask id="bs-9b"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="4.7" fill="#000"/></mask></defs>
+              <path mask="url(#bs-9a)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-9b)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.2"/>
+            </svg>
+            <span class="sc-lbl">44px</span>
+          </div>
+          <div class="sc-item">
+            <svg width="28" height="28" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-9c"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="4.6"/><circle cx="32" cy="43.75" r="4.8" fill="#fff"/></mask><mask id="bs-9d"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="5" fill="#000"/></mask></defs>
+              <path mask="url(#bs-9c)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-9d)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.6"/>
+            </svg>
+            <span class="sc-lbl">28px</span>
+          </div>
+          <div class="sc-item">
+            <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-9e"><rect width="64" height="64" fill="#fff"/><rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000" stroke-width="5.2"/><circle cx="32" cy="43.75" r="5.2" fill="#fff"/></mask><mask id="bs-9f"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="20.25" r="5.4" fill="#000"/></mask></defs>
+              <path mask="url(#bs-9e)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/><path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/><rect mask="url(#bs-9f)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="5.2"/>
+            </svg>
+            <span class="sc-lbl">16px</span>
+          </div>
+          <div class="sc-item">
+            <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
+              <defs><mask id="bs-9g"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="46.99" r="5.8" fill="#000"/></mask><mask id="bs-9h"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="17.01" r="5.8" fill="#000"/></mask></defs>
+              <rect mask="url(#bs-9g)" x="10" y="14" width="27" height="36" rx="13.5" stroke="#F4F4F2" stroke-width="5.4"/><rect mask="url(#bs-9h)" x="27" y="14" width="27" height="36" rx="13.5" stroke="#E5482E" stroke-width="5.4"/>
+            </svg>
+            <span class="sc-lbl">Open</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

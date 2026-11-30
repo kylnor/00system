@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" fill="none" role="img" aria-label="00system — Start a fresh AI session without starting over.">
+  <title>00system</title>
+  <defs>
+    <mask id="og-mono">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000000" stroke-width="4.2"/>
+      <circle cx="32" cy="43.75" r="4.5" fill="#ffffff"/>
+    </mask>
+    <mask id="og-accent">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="20.25" r="4.7" fill="#000000"/>
+    </mask>
+    <pattern id="og-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="#0C0D0F"/>
+  <rect width="1200" height="630" fill="url(#og-grid)"/>
+  <!-- Subtle architectural border & registration ticks -->
+  <rect x="36" y="36" width="1128" height="558" rx="18" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
+  <!-- Top row: mark + wordmark + domain -->
+  <g transform="translate(88,92) scale(1.25)">
+    <path mask="url(#og-mono)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z" fill="#F4F4F2"/>
+    <path d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z" fill="#E5482E"/>
+    <rect mask="url(#og-accent)" x="28" y="18" width="21" height="28" rx="10.5" stroke="#E5482E" stroke-width="4.2"/>
+  </g>
+  <text x="184" y="147" fill="#F4F4F2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="44" letter-spacing="-0.035em" style="font-feature-settings:'tnum' 1,'zero' 1">
+    <tspan font-weight="700">00</tspan><tspan font-weight="400" fill-opacity="0.88">system</tspan>
+  </text>
+  <text x="1112" y="138" text-anchor="end" fill="#A1A1AA" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace" font-size="18" letter-spacing="0.4">00system.com</text>
+
+  <!-- Main headline -->
+  <text x="88" y="294" fill="#F4F4F2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="60" font-weight="600" letter-spacing="-1.8">Start a fresh AI session</text>
+  <text x="88" y="366" fill="#F4F4F2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="60" font-weight="600" letter-spacing="-1.8">without starting over.</text>
+
+  <!-- Subline -->
+  <text x="88" y="424" fill="#A1A1AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="24" font-weight="400">Permanent Markdown memory, reviewed decisions, and a software factory.</text>
+
+  <!-- Bottom strip: CLI pill + pillars -->
+  <rect x="88" y="476" width="536" height="52" rx="10" fill="#16181C" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1"/>
+  <text x="112" y="509" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace" font-size="19">
+    <tspan fill="#E5482E">$</tspan><tspan fill="#F4F4F2"> 00system vault init --root /path/to/vault</tspan>
+  </text>
+  <text x="1112" y="509" text-anchor="end" fill="#71717A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace" font-size="16" letter-spacing="1.2">MEMORY  ·  FACTORY  ·  LAB</text>
+</svg>

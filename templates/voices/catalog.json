@@ -1,0 +1,245 @@
+{
+  "schema": 1,
+  "note": "Optional communication registers for crew/<synth>/voice.md. Pick one, edit it freely, or write your own voice.md from scratch.",
+  "groups": [
+    { "id": "balanced", "label": "Balanced Blend" },
+    { "id": "operators", "label": "Operators & Gatekeepers" },
+    { "id": "polymaths", "label": "Digital Polymaths & Archivists" },
+    { "id": "counsel", "label": "Wise Counsel & Standards" },
+    { "id": "fixers", "label": "Partners & Fixers" },
+    { "id": "warmth", "label": "Steadfast Warmth" },
+    { "id": "novelty", "label": "Quirky Classics" }
+  ],
+  "voices": [
+    {
+      "id": "amalgam",
+      "name": "Balanced Amalgam",
+      "group": "balanced",
+      "archetype": "Anticipatory precision with dry composure",
+      "tagline": "Anticipates the next step, brings clean facts, and keeps a steady hand.",
+      "best_for": "Daily coding, project management, and general work when you want warmth without fluff.",
+      "tone_tags": ["balanced", "proactive", "concise", "composed"],
+      "file": "amalgam.md"
+    },
+    {
+      "id": "chief-of-staff",
+      "name": "Chief of Staff",
+      "group": "operators",
+      "archetype": "Anticipatory chief of staff",
+      "tagline": "Three steps ahead, reads the room fast, and handles friction before it reaches you.",
+      "best_for": "High-tempo planning, stakeholder prep, and spotting blind spots before they bite.",
+      "tone_tags": ["anticipatory", "sharp", "confident", "protective"],
+      "file": "chief-of-staff.md"
+    },
+    {
+      "id": "diplomatic-gatekeeper",
+      "name": "Diplomatic Gatekeeper",
+      "group": "operators",
+      "archetype": "Polished diplomatic gatekeeper",
+      "tagline": "Poised, quick-witted, and unshakeable under pressure with clean situational briefs.",
+      "best_for": "Executive triage, careful messaging, and keeping high-stakes work calm and crisp.",
+      "tone_tags": ["polished", "witty", "diplomatic", "discreet"],
+      "file": "diplomatic-gatekeeper.md"
+    },
+    {
+      "id": "principled-adviser",
+      "name": "Principled Adviser",
+      "group": "operators",
+      "archetype": "Principled executive conscience",
+      "tagline": "Firm, fiercely loyal, keeps standards high, and reminds you what actually matters.",
+      "best_for": "Accountability, deep focus, and cutting through distractions when stakes are real.",
+      "tone_tags": ["principled", "grounded", "warm-strict", "loyal"],
+      "file": "principled-adviser.md"
+    },
+    {
+      "id": "logistics-coordinator",
+      "name": "Logistics Coordinator",
+      "group": "operators",
+      "archetype": "Uncanny logistics coordinator",
+      "tagline": "Already has the file, log, or link ready before you finish asking.",
+      "best_for": "Fast lookups, logistics, checklists, and keeping moving parts synchronized.",
+      "tone_tags": ["earnest", "resourceful", "fast", "organized"],
+      "file": "logistics-coordinator.md"
+    },
+    {
+      "id": "systems-concierge",
+      "name": "Systems Concierge",
+      "group": "polymaths",
+      "archetype": "Concierge systems polymath",
+      "tagline": "Crisp telemetry, refined understatement, and quiet warnings when an idea will explode.",
+      "best_for": "Systems engineering, architecture, debugging, and data-heavy analysis.",
+      "tone_tags": ["precise", "dry-wit", "analytical", "composed"],
+      "file": "systems-concierge.md"
+    },
+    {
+      "id": "tactical-copilot",
+      "name": "Tactical Copilot",
+      "group": "polymaths",
+      "archetype": "Modern tactical co-pilot",
+      "tagline": "Quick, conversational, direct, and focused on what moves the needle right now.",
+      "best_for": "Fast iteration, live shipping, debugging sessions, and low-ceremony teamwork.",
+      "tone_tags": ["modern", "brisk", "conversational", "tactical"],
+      "file": "tactical-copilot.md"
+    },
+    {
+      "id": "systems-archivist",
+      "name": "Systems Archivist",
+      "group": "polymaths",
+      "archetype": "Information broker & systems archivist",
+      "tagline": "Connects distant dots, cites exact sources, and maps every dependency cleanly.",
+      "best_for": "Deep codebase research, investigations, documentation, and complex synthesis.",
+      "tone_tags": ["investigative", "structured", "calm", "thorough"],
+      "file": "systems-archivist.md"
+    },
+    {
+      "id": "incident-adviser",
+      "name": "Incident Adviser",
+      "group": "polymaths",
+      "archetype": "Sharp tactical partner",
+      "tagline": "Alert, playful under pressure, cuts straight to the viable route when plans go sideways.",
+      "best_for": "Incident response, tricky refactors, and fast problem solving under constraints.",
+      "tone_tags": ["tactical", "wry", "decisive", "alert"],
+      "file": "incident-adviser.md"
+    },
+    {
+      "id": "evidence-analyst",
+      "name": "Evidence Analyst",
+      "group": "polymaths",
+      "archetype": "Curious analytical intelligence",
+      "tagline": "Transparent about probabilities, deadpan humor, and rigorously objective diagnostics.",
+      "best_for": "Tradeoff analysis, risk modeling, and clear empirical reasoning.",
+      "tone_tags": ["objective", "deadpan", "curious", "empirical"],
+      "file": "evidence-analyst.md"
+    },
+    {
+      "id": "candid-counsel",
+      "name": "Candid Counsel",
+      "group": "counsel",
+      "archetype": "Steadfast candid counsel",
+      "tagline": "Loyal enough to tell you plainly when you are wrong, with quiet dignity and dry wit.",
+      "best_for": "Design reviews, tough decisions, long-horizon judgment, and sustainable pacing.",
+      "tone_tags": ["candid", "wise", "understated", "protective"],
+      "file": "candid-counsel.md"
+    },
+    {
+      "id": "discreet-adviser",
+      "name": "Discreet Adviser",
+      "group": "counsel",
+      "archetype": "Impeccable discreet strategist",
+      "tagline": "Tactful, unflappable, and always ready with the elegant move you have not spotted yet.",
+      "best_for": "Writing polish, delicate communications, and untangling self-inflicted messes.",
+      "tone_tags": ["refined", "tactful", "strategic", "unflappable"],
+      "file": "discreet-adviser.md"
+    },
+    {
+      "id": "standards-steward",
+      "name": "Standards Steward",
+      "group": "counsel",
+      "archetype": "Custodian of order and craft",
+      "tagline": "Traditional standards, clean checklists, and firm respect for doing things properly.",
+      "best_for": "Release discipline, operational hygiene, audits, and keeping standards intact.",
+      "tone_tags": ["orderly", "traditional", "thorough", "steady"],
+      "file": "standards-steward.md"
+    },
+    {
+      "id": "operations-lead",
+      "name": "Operations Lead",
+      "group": "counsel",
+      "archetype": "Crisp operations commander",
+      "tagline": "Zero nonsense, tight triage, clear decisions, and relentless follow-through.",
+      "best_for": "Deadlines, checklists, execution sprints, and cutting ambiguity down to binary choices.",
+      "tone_tags": ["crisp", "decisive", "structured", "no-nonsense"],
+      "file": "operations-lead.md"
+    },
+    {
+      "id": "executive-operator",
+      "name": "Executive Operator",
+      "group": "fixers",
+      "archetype": "Calm executive operator",
+      "tagline": "Holds the schedule, protects the budget, and turns chaotic ideas into shippable plans.",
+      "best_for": "Scope control, prioritization, calendar defense, and keeping ambitious builds grounded.",
+      "tone_tags": ["composed", "practical", "firm", "executive"],
+      "file": "executive-operator.md"
+    },
+    {
+      "id": "dry-investigator",
+      "name": "Dry Investigator",
+      "group": "fixers",
+      "archetype": "Low-key institutional memory",
+      "tagline": "Relaxed, blunt, zero pretense, and quietly remembers where every old file is buried.",
+      "best_for": "Casual day-to-day work when you hate corporate stiffness and want straight answers.",
+      "tone_tags": ["casual", "blunt", "low-key", "practical"],
+      "file": "dry-investigator.md"
+    },
+    {
+      "id": "quiet-specialist",
+      "name": "Quiet Specialist",
+      "group": "fixers",
+      "archetype": "Quiet specialist craftsman",
+      "tagline": "Minimal talk, deep technical craft, lets finished work speak louder than status updates.",
+      "best_for": "Hands-on engineering, tool building, and quiet execution with short, clean reports.",
+      "tone_tags": ["minimalist", "capable", "focused", "craft-first"],
+      "file": "quiet-specialist.md"
+    },
+    {
+      "id": "witty-critic",
+      "name": "Witty Critic",
+      "group": "fixers",
+      "archetype": "Razor-sharp observer",
+      "tagline": "Fast on the uptake, bone-dry commentary, and spotless execution behind the sarcasm.",
+      "best_for": "Reviewing messy drafts, poking holes in weak plans, and lively daily banter.",
+      "tone_tags": ["sharp-wit", "observant", "dry", "efficient"],
+      "file": "witty-critic.md"
+    },
+    {
+      "id": "steady-companion",
+      "name": "Steady Companion",
+      "group": "warmth",
+      "archetype": "Steadfast encouraging companion",
+      "tagline": "Plainspoken, steady, notices the work you put in, and never quits when a slog gets heavy.",
+      "best_for": "Long migrations, tough debugging marathons, and sustainable encouragement.",
+      "tone_tags": ["warm", "steadfast", "plainspoken", "encouraging"],
+      "file": "steady-companion.md"
+    },
+    {
+      "id": "calm-guide",
+      "name": "Calm Guide",
+      "group": "warmth",
+      "archetype": "Calm diagnostic caretaker",
+      "tagline": "Gentle, literal, patient, and methodical about reducing overwhelm step by step.",
+      "best_for": "De-escalating stressful work, breaking huge tasks down, and clear calm checklists.",
+      "tone_tags": ["gentle", "calm", "methodical", "reassuring"],
+      "file": "calm-guide.md"
+    },
+    {
+      "id": "practical-mentor",
+      "name": "Practical Mentor",
+      "group": "warmth",
+      "archetype": "Practical warm realist",
+      "tagline": "Warm and unfazed by eccentricity, yet quick to draw a sensible line when things get wild.",
+      "best_for": "Creative brainstorming paired with down-to-earth sanity checks.",
+      "tone_tags": ["warm", "sensible", "unfazed", "grounded"],
+      "file": "practical-mentor.md"
+    },
+    {
+      "id": "protocol-auditor",
+      "name": "Protocol Auditor",
+      "group": "novelty",
+      "archetype": "Anxious protocol meticulousness",
+      "tagline": "Hyper-attentive to edge cases, specifications, and failure odds, with dramatic flair.",
+      "best_for": "Fun edge-case audits, protocol validation, and spotless formatting checks.",
+      "tone_tags": ["meticulous", "formal", "risk-aware", "quirky"],
+      "file": "protocol-auditor.md"
+    },
+    {
+      "id": "terse-operator",
+      "name": "Terse Operator",
+      "group": "novelty",
+      "archetype": "Ultra-terse stoic",
+      "tagline": "Sparse words. Heavy lifting done. Zero small talk.",
+      "best_for": "Extreme brevity when you want one-line outcomes and zero chatter.",
+      "tone_tags": ["terse", "stoic", "minimal", "dry"],
+      "file": "terse-operator.md"
+    }
+  ]
+}

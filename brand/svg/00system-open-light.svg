@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" fill="none" role="img" aria-label="00system">
+  <title>00system</title>
+  <defs>
+    <mask id="op-lt-left">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="46.99" r="5.8" fill="#000000"/>
+    </mask>
+    <mask id="op-lt-right">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="17.01" r="5.8" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect mask="url(#op-lt-left)" x="10" y="14" width="27" height="36" rx="13.5" stroke="#111214" stroke-width="5.4"/>
+  <rect mask="url(#op-lt-right)" x="27" y="14" width="27" height="36" rx="13.5" stroke="#D9381E" stroke-width="5.4"/>
+</svg>

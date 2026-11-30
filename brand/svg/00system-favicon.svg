@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="00system">
+  <title>00system</title>
+  <style>
+    .mono { fill: #111214; }
+    .acc-fill { fill: #D9381E; }
+    .acc-stroke { stroke: #D9381E; }
+    @media (prefers-color-scheme: dark) {
+      .mono { fill: #F4F4F2; }
+      .acc-fill { fill: #E5482E; }
+      .acc-stroke { stroke: #E5482E; }
+    }
+  </style>
+  <defs>
+    <mask id="fav-mono">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <rect x="15" y="18" width="21" height="28" rx="10.5" fill="none" stroke="#000000" stroke-width="5.2"/>
+      <circle cx="32" cy="43.75" r="5.2" fill="#ffffff"/>
+    </mask>
+    <mask id="fav-accent">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="20.25" r="5.4" fill="#000000"/>
+    </mask>
+  </defs>
+  <path class="mono" mask="url(#fav-mono)" d="M 10,6 H 42 L 58,22 V 54 Q 58,58 54,58 H 10 Q 6,58 6,54 V 10 Q 6,6 10,6 Z"/>
+  <path class="acc-fill" d="M 47.5,6 H 54.5 Q 58,6 58,9.5 V 16.5 Z"/>
+  <rect class="acc-stroke" mask="url(#fav-accent)" x="28" y="18" width="21" height="28" rx="10.5" stroke-width="5.2"/>
+</svg>
