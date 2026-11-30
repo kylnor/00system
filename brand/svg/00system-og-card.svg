@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" fill="none" role="img" aria-label="00system — Start a fresh AI session without starting over.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" fill="none" role="img" aria-label="00system: Start a fresh AI session without starting over.">
   <title>00system</title>
   <defs>
     <mask id="og-mono">
@@ -34,12 +34,12 @@
   <text x="88" y="366" fill="#F4F4F2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="60" font-weight="600" letter-spacing="-1.8">without starting over.</text>
 
   <!-- Subline -->
-  <text x="88" y="424" fill="#A1A1AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="24" font-weight="400">Permanent Markdown memory, reviewed decisions, and a software factory.</text>
+  <text x="88" y="424" fill="#A1A1AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-size="24" font-weight="400">Permanent Markdown memory, reviewed decisions, and a quarantine lab.</text>
 
   <!-- Bottom strip: CLI pill + pillars -->
   <rect x="88" y="476" width="536" height="52" rx="10" fill="#16181C" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1"/>
   <text x="112" y="509" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace" font-size="19">
-    <tspan fill="#E5482E">$</tspan><tspan fill="#F4F4F2"> 00system vault init --root /path/to/vault</tspan>
+    <tspan fill="#E5482E">$</tspan><tspan fill="#F4F4F2"> 00system init --root /path/to/vault</tspan>
   </text>
-  <text x="1112" y="509" text-anchor="end" fill="#71717A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace" font-size="16" letter-spacing="1.2">MEMORY  ·  FACTORY  ·  LAB</text>
+  <text x="1112" y="509" text-anchor="end" fill="#71717A" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, 'Liberation Mono', monospace" font-size="16" letter-spacing="1.2">MEMORY  ·  ZERO  ·  LAB</text>
 </svg>
