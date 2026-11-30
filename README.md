@@ -21,7 +21,7 @@ For non-interactive / scripted setup:
 00system init [--root ~/00system-vault] [--synth assistant] [--owner alex] [--voice amalgam]
 ```
 
-This creates your local Markdown vault (default `~/00system-vault`, or the vault already saved in your config), writes `.gitignore` so derived SQLite caches stay out of Git, scaffolds `crew/shared.md` plus starter `soul.md`/`voice.md` (and `crew/zero/`), and saves your default vault path in `~/.config/00system/config.json`.
+This creates your local Markdown vault (default `~/.00system/memory`), writes `.gitignore` so derived SQLite caches stay out of Git, scaffolds `crew/shared.md` plus starter `soul.md`/`voice.md` (and `crew/zero/`), and saves your default vault path in `~/.config/00system/config.json`.
 
 ### Optional voice catalog
 
