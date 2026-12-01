@@ -1,9 +1,6 @@
 'use strict';
 
 const test = require('node:test');
-// Tests must never reach a developer's real harness config.
-delete process.env.CODEX_HOME;
-delete process.env.CLAUDE_CONFIG_DIR;
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -481,7 +478,7 @@ test('npm pack allowlist ships runtime, templates/voices, docs, and excludes tes
   assert.ok(paths.has('templates/voices/terse-operator.md'));
   assert.ok(paths.has('docs/ZERO.md'));
   assert.ok(paths.has('templates/coding.md'));
-  for (const name of ['settings', 'guard', 'rules', 'manage', 'hook', 'cli']) {
+  for (const name of ['settings', 'guard', 'rules', 'manage', 'cli']) {
     assert.ok(paths.has(`lib/coding/${name}.js`), `lib/coding/${name}.js must ship`);
   }
   assert.equal(paths.has('docs/v1-design-and-plan.md'), false);

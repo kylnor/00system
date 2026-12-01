@@ -29,8 +29,9 @@ Core operating rules:
 | `00system voices list [--group <group>] [--text]` | List the 23 optional communication-register voice templates (alias: `00system zero voices list`) | 0 |
 | `00system voices show <id> [--text]` | Read an optional voice template before applying it | 0 |
 | `00system voices apply <id> [--root <path>] [--synth <name>] [--force]` | Apply an optional voice template to `crew/<synth>/voice.md` (refuses to overwrite custom voices or `crew/zero/voice.md` without `--force`) | 0 |
-| `00system coding <enable\|disable\|status> [--root <path>] [--max-review-rounds <1-20>]` | Opt-in rules and guard hooks for agents that write code (the cap flag applies to `enable`) | 0 |
-| `00system guard <record\|check> <ref> [--kind review\|push] [--root <path>]` | Count or read review-loop rounds for one pull request or branch; exit `2` means stop | 0 |
+| `00system coding <enable\|disable\|status> [--root <path>] [--max-review-rounds <1-20>]` | Opt-in, prompt-governed rules for agents that write code (the cap flag applies to `enable`) | 0 |
+| `00system guard record <ref> [--kind review\|push] [--root <path>]` | Count one review-loop round for a pull request or branch; exit `2` means stop | 0 |
+| `00system guard check <ref> [--root <path>]` | Read a ref's rounds without counting; exit `2` means stop | 0 |
 | `00system guard <status\|reset <ref>> [--root <path>]` | List tracked refs and tripped breakers, or let a human clear one | 0 |
 
 ## Guided First-Time Setup and Cloud Storage Guidance
@@ -85,7 +86,7 @@ When `00system zero schedule on` writes the OS unit/plist files but `systemctl -
 
 ## Coding Guardrails
 
-Opt-in, and off by default. The rules live in `crew/coding.md` with a short marked block in `crew/shared.md`. The setting and cap are stored per vault in the 00system config file. Round counters live in `.00system/coding-guard.json`, which is gitignored and excluded from backups. Disabling keeps the counters, and keeps a `crew/coding.md` you edited with a note that its rules are off. See the [README](../README.md#coding-guardrails-opt-in) for what the hook counts, per-harness enforcement, and its limits.
+Opt-in, and off by default. The rules live in `crew/coding.md` with a short marked block in `crew/shared.md`. The setting is stored per vault in the 00system config file. The cap and round counters live in `.00system/coding-guard.json`, which is gitignored and excluded from backups. Disabling keeps the counters, and keeps a `crew/coding.md` you edited with a note that its rules are off. Enforcement is rules-only on every tool: nothing intercepts a push or a review, and a round is counted only when `00system guard record` runs. See the [README](../README.md#coding-guardrails-opt-in) for details and limits.
 
 ## Clean-Window Handoff
 

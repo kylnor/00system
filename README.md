@@ -2,7 +2,7 @@
 
 A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.
 
-The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture and guard hooks use POSIX shell syntax. Requires Node.js `>= 22.13.0` (built-in SQLite FTS5) and zero LLM API keys.
+The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture hooks use POSIX shell syntax. Requires Node.js `>= 22.13.0` (built-in SQLite FTS5) and zero LLM API keys.
 
 ## Quick start
 
@@ -60,35 +60,25 @@ For people who run AI agents that write code or open pull requests. Everyone els
 00system coding disable
 
 00system guard record owner/repo@branch [--kind review|push]   # count one round
-00system guard check owner/repo@branch [--kind review|push]    # read only
+00system guard check owner/repo@branch                         # read only
 00system guard status                                          # tracked refs and tripped breakers
 00system guard reset owner/repo@branch                         # for a human, not an agent
 ```
 
-Enabling adds two layers:
+**These guardrails are rules-only (prompt-governed) on every tool, including Claude Code, Codex, and Antigravity.** No hooks are installed and nothing intercepts a push or a review. They work when your agents follow them.
 
-- **Rules:** `crew/coding.md` plus one marked block in `crew/shared.md`: isolated branches, independent review before merge, checkpoints at rounds 3 and 4, and a hard stop at the cap (default 8). Text outside the block is never touched, and a `coding.md` you have edited is never rewritten with new rules. On a pinned or strict vault, run the `next_steps` the command prints (usually `00system memory pin`).
-- **Circuit breaker:** `00system guard` counts rounds per pull request or branch. A ref's round count is the larger of its reviews and its pushes. A request past the cap exits `2` with instructions to stop, stop watching, and report, plus the reset command for the human. Morning rounds flags every ref at or past the cap.
+Enabling adds two things:
 
-| Harness | Enforcement |
-|---|---|
-| Claude Code | `PreToolUse` shell hook |
-| Codex | `PreToolUse` shell hook. Codex skips new or changed hooks until you trust them: run `/hooks` inside Codex |
-| Antigravity | Rules only (prompt-governed). Agents can still call `00system guard` |
+- **Rules:** `crew/coding.md` plus one marked block in `crew/shared.md`: isolated branches, independent review before merge, checkpoints at rounds 3 and 4, a hard stop at the cap (default 8), and an instruction to record each round with the guard. Text outside the block is never touched, and a `coding.md` you have edited is never rewritten with new rules. On a pinned or strict vault, run the `next_steps` the command prints (usually `00system memory pin`).
+- **Circuit breaker:** `00system guard` counts rounds per pull request or branch, and only when `00system guard record` runs. A ref's round count is the larger of its reviews and its pushes. A request past the cap exits `2` with instructions to stop, stop watching, and report, plus the reset command for the human. Morning rounds flags every ref at or past the cap.
 
-Tools you connect later with `00system memory connect` get the hook too, unless you pass `--no-hooks`. The hook goes into the same config directory the tool reads, including one set with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. A tool points at one vault, so connecting it to another vault removes the previous vault's guard hook. A change to the guard hook is refused when the hooks file is a symbolic link, is not a regular file, or has an unexpected layout. Only a hook entry in the exact form 00system writes is ever changed or removed. `coding enable`, `coding disable`, and a `setup` that turns guardrails on or off also refuse a 00system config file that is a symbolic link or not a regular file.
+The cap is stored in the vault next to the counters, so another 00system config pointed at the same vault keeps it. `coding enable` and `coding disable` refuse a 00system config file that is a symbolic link or not a regular file, and a `setup` that turns guardrails on or off refuses a linked one.
 
-The hook counts `git push` to a non-default branch, `codex review`, and a `gh pr comment` or `gh pr review` that asks for `@codex review` or `@claude review`. A push with no branch named follows `remote.<name>.mirror`, `remote.<name>.push`, and `push.default`. A push with `--all`, `--mirror`, or a wildcard counts each local branch that differs from the local remote-tracking ref. The hook makes no network calls, so a stale tracking ref can hide a branch the push would create. For a comment body that comes from a file, stdin, or a variable, the hook reads the command text and the readable files it names, and counts when any of them asks for a review. It may count one too many. One command spends at most one round per ref and kind. It counts attempts, so a push that later fails still spends a round.
+The breaker is a speed bump for a looping agent, not a security boundary: an agent that never calls `guard`, or that ignores a non-zero exit, is not stopped.
 
-A review request that names pull request 12 is counted as `owner/repo#12`, separately from pushes to `owner/repo@branch`. One that names a branch, or names nothing, is counted under `owner/repo@branch`. The hook does not ask GitHub which branch a number belongs to, so one loop can hold two counters, and each stops at the cap on its own.
+`coding disable` removes the marked block and an unedited `coding.md`. An edited `coding.md` stays, with a note on top saying its rules are off. A file too large to take the note is left as it was. Round counters stay.
 
-When an agent runs them, the hook also refuses the commands that change the wiring: `guard reset`, `coding enable`, `coding disable`, `setup` and `start`, and `memory connect` or `disconnect` (a `--dry-run` preview is allowed). It recognizes `00system`, the script run directly or through `node`, and the `npx`, `npm`, `pnpm`, `yarn`, and `bun` launchers.
-
-The hook reads shell command text, and only the forms above are counted or refused. It is a speed bump for a looping agent, not a security boundary: scripts, aliases, other tools, and web pages get past it.
-
-`coding disable` removes the marked block, an unedited `coding.md`, and the guard hooks. An edited `coding.md` stays, with a note on top saying its rules are off. A file too large to take the note is left as it was. Capture hooks and round counters stay.
-
-The guard tracks up to 500 refs in a counter file of at most 320 KB. To make room it drops only counters that are below the cap and untouched for 30 days. When none qualifies it refuses to count, and the hook blocks the command until a human resets finished refs.
+The guard tracks up to 500 refs in a counter file of at most 320 KB. To make room it drops only counters that are below the cap and untouched for 30 days. When none qualifies it refuses to count until a human resets finished refs.
 
 ### Inspect untrusted repos, packages, and archives in the Lab
 

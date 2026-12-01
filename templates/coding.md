@@ -29,10 +29,10 @@ At the hard stop:
 
 ## The circuit breaker
 
-`00system guard` keeps the count so it does not depend on an agent's memory.
+`00system guard` keeps the count so it does not depend on an agent's memory. Nothing intercepts your commands: these rules are prompt-governed, so you record each round yourself.
 
-- Name the work `owner/repo@branch`.
-- Where the guard hook is installed, `git push`, `codex review`, and `@codex review` or `@claude review` pull request comments are counted automatically.
-- Record any other review dispatch yourself: `00system guard record <ref> --kind review`.
-- On a tool without hooks (rules only), also record each push: `00system guard record <ref> --kind push`.
+- Name the work `owner/repo@branch`, and keep that one name for the whole loop.
+- Before each review dispatch: `00system guard record <ref> --kind review`.
+- Before each push: `00system guard record <ref> --kind push`.
+- If the record command exits non-zero, do not dispatch or push.
 - When the guard says stop, stop. Only a human runs `00system guard reset <ref>`.
