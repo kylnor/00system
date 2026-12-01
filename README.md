@@ -78,6 +78,12 @@ This creates your local Markdown vault (default `~/.00system/memory`), writes `.
 00system zero schedule on --time 08:00
 ```
 
+## Coding rules for AI agents
+
+If you run AI agents that write code or open pull requests, [templates/coding.md](templates/coding.md) is a set of rules you can copy into the instructions file they read, such as `AGENTS.md` or `CLAUDE.md` in the repository. It covers isolated branches, independent review before merge, and a hard stop on review and fix loops (8 rounds; change the number to suit).
+
+00system does not install, apply, or enforce these rules. Skip this if you do not write code.
+
 ## Three tools, one small repo
 
 1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, append-only reviewed decisions (`approve`), and verified `backup`/`restore`.
