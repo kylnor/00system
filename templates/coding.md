@@ -1,6 +1,8 @@
 # Coding Guardrails
 
-These rules apply whenever an AI agent writes code, pushes a branch, or opens a pull request. You can edit this file. Once edited, 00system leaves it alone.
+Rules for an AI agent that writes code, pushes branches, or opens pull requests. Copy them into the instructions file your agent reads and edit them to suit.
+
+Nothing enforces these rules. They work only when the agent follows them.
 
 ## Branches
 
@@ -12,14 +14,14 @@ These rules apply whenever an AI agent writes code, pushes a branch, or opens a 
 - Before merge, get an independent cold review: a reviewer that did not write the code and starts without the author's conversation.
 - Merge only after that review passes and checks are green on the exact commit being merged.
 
-## Review-loop cap: {{MAX_ROUNDS}} rounds
+## Review-loop cap: 8 rounds
 
-One round is one review of a pushed change plus the fix that answers it. Count rounds per pull request or branch, across every agent and session.
+One round is one review of a pushed change plus the fix that answers it. Count rounds per pull request or branch, across every agent and session. Before each review, write the round number in the pull request description, so the count does not depend on an agent's memory.
 
 - **Round 3:** Approach check. If blockers are not falling, redesign or cut scope now.
 - **Round 4:** Spec freeze. Stop widening the threat boundary to chase new adversarial edge cases. Log out-of-scope findings as follow-up tickets.
 - **3 new finding classes in a row:** Stop patching. The approach is wrong; redesign or cut.
-- **Round {{MAX_ROUNDS}}:** Hard stop. The loop ends here, whatever state it is in.
+- **Round 8:** Hard stop. The loop ends here, whatever state it is in.
 
 At the hard stop:
 
@@ -27,12 +29,4 @@ At the hard stop:
 2. Never promise or start "one more round".
 3. Hand back to the human with what is still open (named) and the options: ship as is, cut scope, or shelve.
 
-## The circuit breaker
-
-`00system guard` keeps the count so it does not depend on an agent's memory. Nothing intercepts your commands: these rules are prompt-governed, so you record each round yourself.
-
-- Name the work `owner/repo@branch`, and keep that one name for the whole loop.
-- Before each review dispatch: `00system guard record <ref> --kind review`.
-- Before each push: `00system guard record <ref> --kind push`.
-- If the record command exits non-zero, do not dispatch or push.
-- When the guard says stop, stop. Only a human runs `00system guard reset <ref>`.
+Only a human may restart the count.

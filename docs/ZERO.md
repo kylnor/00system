@@ -20,7 +20,7 @@ Core operating rules:
 
 | Command | Purpose | LLM Tokens |
 |---|---|---|
-| `00system` (or `00system setup`) | Interactive Zero-guided first-time setup wizard (tool detection, T3 Code recommendation, cloud-vault guardrail, optional voice catalog, cloud backups, harness connect, opt-in coding guardrails, and daily rounds) | 0 |
+| `00system` (or `00system setup`) | Interactive Zero-guided first-time setup wizard (tool detection, T3 Code recommendation, cloud-vault guardrail, optional voice catalog, cloud backups, harness connect, and daily rounds) | 0 |
 | `00system zero [--root <path>] [request...] [--text]` | Print a clean-window handoff prompt (and any pending rounds summary) | 0 |
 | `00system zero init [--root <path>] [--force]` | Add `crew/zero/{soul,voice}.md` and register the `zero` caller in an existing vault | 0 |
 | `00system zero rounds [--root <path>] [--accept-baseline] [--notify] [--backup <dir>] [--max-backup-age <days>] [--quiet]` | Deterministic drift check across `atlas/`, `sources/`, and `crew/` | 0 |
@@ -29,10 +29,6 @@ Core operating rules:
 | `00system voices list [--group <group>] [--text]` | List the 23 optional communication-register voice templates (alias: `00system zero voices list`) | 0 |
 | `00system voices show <id> [--text]` | Read an optional voice template before applying it | 0 |
 | `00system voices apply <id> [--root <path>] [--synth <name>] [--force]` | Apply an optional voice template to `crew/<synth>/voice.md` (refuses to overwrite custom voices or `crew/zero/voice.md` without `--force`) | 0 |
-| `00system coding <enable\|disable\|status> [--root <path>] [--max-review-rounds <1-20>]` | Opt-in, prompt-governed rules for agents that write code (the cap flag applies to `enable`) | 0 |
-| `00system guard record <ref> [--kind review\|push] [--root <path>]` | Count one review-loop round for a pull request or branch; exit `2` means stop | 0 |
-| `00system guard check <ref> [--root <path>]` | Read a ref's rounds without counting; exit `2` means stop | 0 |
-| `00system guard <status\|reset <ref>> [--root <path>]` | List tracked refs and tripped breakers, or let a human clear one | 0 |
 
 ## Guided First-Time Setup and Cloud Storage Guidance
 
@@ -40,11 +36,11 @@ Running bare `00system` in an interactive terminal before a vault is configured 
 
 - Detects installed tools (T3 Code, Claude Code, Codex, Antigravity/Gemini, Docker) and recommends **T3 Code** as an optional desktop hub that keeps working threads separate from Zero's maintenance window.
 - Keeps the live vault on local disk (default `~/00system-vault`) and actively warns against placing a live vault inside iCloud Drive, Google Drive, Dropbox, or OneDrive (where SQLite WAL, atomic lockfiles, and `.icloud` eviction stubs cause corruption or false drift), and offers a separate backup choice. It skips backups by default. A snapshot copies readable vault files, including captured conversations, to the destination you choose.
-- Lets the owner keep the clean default `voice.md`, browse and apply any of the 23 optional voice templates, connect detected harnesses, opt in to coding guardrails (default No), enable daily morning rounds, and receive a ready-to-paste handoff prompt to meet Zero.
+- Lets the owner keep the clean default `voice.md`, browse and apply any of the 23 optional voice templates, connect detected harnesses, enable daily morning rounds, and receive a ready-to-paste handoff prompt to meet Zero.
 
 ## Optional Voice Catalog
 
-Voice presets live in [templates/voices/](../templates/voices/catalog.json) and are strictly optional. Every synth works cleanly with the starter `voice.md` or a custom hand-written file. Presets supply communication register, structure, and habits only, while keeping the synth's identity, rules, and trust boundaries anchored in `soul.md` and `shared.md`. You can also pass `--voice <id>` directly to `00system init` or `00system memory connect`. For scripted setup, pass `--yes` for the default local setup, `--connect` to select harnesses, `--capture` to add supported hooks, and `--backup` with a destination to make a snapshot. `--coding` turns on coding guardrails (with `--max-review-rounds <1-20>` to change the default of 8), `--no-coding` turns them off, and neither flag leaves an earlier choice alone.
+Voice presets live in [templates/voices/](../templates/voices/catalog.json) and are strictly optional. Every synth works cleanly with the starter `voice.md` or a custom hand-written file. Presets supply communication register, structure, and habits only, while keeping the synth's identity, rules, and trust boundaries anchored in `soul.md` and `shared.md`. You can also pass `--voice <id>` directly to `00system init` or `00system memory connect`. For scripted setup, pass `--yes` for the default local setup, `--connect` to select harnesses, `--capture` to add supported hooks, and `--backup` with a destination to make a snapshot.
 
 ## Daily Rounds (Zero-Token Drift Detection)
 
@@ -60,7 +56,6 @@ Rounds maintains a derived baseline at `.00system/rounds-baseline.json` (gitigno
 4. **Crew changes and pin drift (`pin_drift`, `crew_changed`, `crew_added`, `identity_missing`):** Identity or registration files under `crew/` drifted from SHA-256 pins in `registrations.json`, changed outside baseline, went missing, or appeared unexpectedly.
 5. **Quarantined or stray files (`quarantined`, `untracked_file`, `oversized_file`):** Malformed frontmatter, scope mismatches, duplicate IDs, oversized files, or non-record files dropped into `atlas/` or `sources/`.
 6. **House hygiene (`layout_issue`, `permission_warning`, `stale_backup`):** Missing canonical directories, group-writable files in local mode, or backups older than `--max-backup-age` days (default: 7).
-7. **Review loops (`guard_tripped`, `guard_state_issue`):** With coding guardrails on or counters present, any pull request or branch at or past its review-round cap, or a damaged counter file. These report drift but do not hold back the content baseline, and `--accept-baseline` does not clear them: use `00system guard reset <ref>`.
 
 Normal engine activity does not trigger false drift:
 
@@ -71,7 +66,7 @@ Normal engine activity does not trigger false drift:
 ### Exit codes
 
 - `0`: House is clean. `.00system/rounds-baseline.json` is updated and any prior `.00system/rounds-report.json` is cleared.
-- `2`: Drift detected. `.00system/rounds-report.json` is written and the prior baseline is preserved so drift is not forgotten on the next run (review-loop findings alone still update the baseline).
+- `2`: Drift detected. `.00system/rounds-report.json` is written and the prior baseline is preserved so drift is not forgotten on the next run.
 - `1`: Vault error, symlink violation, or unsafe path/permission failure.
 
 ### How drift reaches the owner at zero background cost
@@ -83,10 +78,6 @@ Normal engine activity does not trigger false drift:
 `--accept-baseline` clears baseline-diff findings (`deleted`, `outside_edit`, `crew_changed`, `crew_added`, `baseline_corrupt`) after owner review, but refuses to silence active integrity blockers (`pin_drift`, `reviewed_drift`, `quarantined`, `untracked_file`, `oversized_file`, `identity_missing`, `identity_issue`, `layout_issue`).
 
 When `00system zero schedule on` writes the OS unit/plist files but `systemctl --user` or `launchctl bootstrap` cannot activate them (for example in a headless session without a user daemon), it reports `state: "files_written_only"` with `scheduler_error` and exits non-zero rather than claiming the timer is active.
-
-## Coding Guardrails
-
-Opt-in, and off by default. The rules live in `crew/coding.md` with a short marked block in `crew/shared.md`. The setting is stored per vault in the 00system config file. The cap and round counters live in `.00system/coding-guard.json`, which is gitignored and excluded from backups. Disabling keeps the counters, and keeps a `crew/coding.md` you edited with a note that its rules are off. Enforcement is rules-only on every tool: nothing intercepts a push or a review, and a round is counted only when `00system guard record` runs. See the [README](../README.md#coding-guardrails-opt-in) for details and limits.
 
 ## Clean-Window Handoff
 

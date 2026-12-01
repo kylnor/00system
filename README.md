@@ -11,7 +11,7 @@ npm install -g 00system   # or from a local checkout: npm install -g .
 00system
 ```
 
-Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, coding guardrails, and daily drift checks. Setup skips connections, transcript capture, coding guardrails, and backups unless you choose them.
+Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, and daily drift checks. Setup skips connections, transcript capture, and backups unless you choose them.
 
 Backups copy the vault as readable files, including any captured conversations. Choosing a cloud folder shares that copy with your sync provider.
 
@@ -49,37 +49,6 @@ This creates your local Markdown vault (default `~/.00system/memory`), writes `.
 00system memory disconnect codex
 ```
 
-### Coding guardrails (opt-in)
-
-For people who run AI agents that write code or open pull requests. Everyone else can skip it: setup asks, and the default is No.
-
-```bash
-00system setup --coding [--max-review-rounds 8]   # or answer yes in the wizard; --no-coding turns it off
-00system coding enable [--max-review-rounds 8]    # cap is a whole number from 1 to 20
-00system coding status
-00system coding disable
-
-00system guard record owner/repo@branch [--kind review|push]   # count one round
-00system guard check owner/repo@branch                         # read only
-00system guard status                                          # tracked refs and tripped breakers
-00system guard reset owner/repo@branch                         # for a human, not an agent
-```
-
-**These guardrails are rules-only (prompt-governed) on every tool, including Claude Code, Codex, and Antigravity.** No hooks are installed and nothing intercepts a push or a review. They work when your agents follow them.
-
-Enabling adds two things:
-
-- **Rules:** `crew/coding.md` plus one marked block in `crew/shared.md`: isolated branches, independent review before merge, checkpoints at rounds 3 and 4, a hard stop at the cap (default 8), and an instruction to record each round with the guard. Text outside the block is never touched, and a `coding.md` you have edited is never rewritten with new rules. On a pinned or strict vault, run the `next_steps` the command prints (usually `00system memory pin`).
-- **Circuit breaker:** `00system guard` counts rounds per pull request or branch, and only when `00system guard record` runs. A ref's round count is the larger of its reviews and its pushes. A request past the cap exits `2` with instructions to stop, stop watching, and report, plus the reset command for the human. Morning rounds flags every ref at or past the cap.
-
-The cap is stored in the vault next to the counters, so another 00system config pointed at the same vault keeps it. `coding enable` and `coding disable` refuse a 00system config file that is a symbolic link or not a regular file, and a `setup` that turns guardrails on or off refuses a linked one.
-
-The breaker is a speed bump for a looping agent, not a security boundary: an agent that never calls `guard`, or that ignores a non-zero exit, is not stopped.
-
-`coding disable` removes the marked block and an unedited `coding.md`. An edited `coding.md` stays, with a note on top saying its rules are off. A file too large to take the note is left as it was. Round counters stay.
-
-The guard tracks up to 500 refs in a counter file of at most 320 KB. To make room it drops only counters that are below the cap and untouched for 30 days. When none qualifies it refuses to count until a human resets finished refs.
-
 ### Inspect untrusted repos, packages, and archives in the Lab
 
 ```bash
@@ -108,6 +77,12 @@ The guard tracks up to 500 refs in a counter file of at most 320 KB. To make roo
 # Install the daily OS timer for zero-token rounds (systemd / launchd)
 00system zero schedule on --time 08:00
 ```
+
+## Coding rules for AI agents
+
+If you run AI agents that write code or open pull requests, [templates/coding.md](templates/coding.md) is a set of rules you can copy into the instructions file they read, such as `AGENTS.md` or `CLAUDE.md` in the repository. It covers isolated branches, independent review before merge, and a hard stop on review and fix loops (8 rounds; change the number to suit).
+
+00system does not install, apply, or enforce these rules. Skip this if you do not write code.
 
 ## Three tools, one small repo
 
