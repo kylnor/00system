@@ -16,12 +16,12 @@ Nothing enforces these rules. They work only when the agent follows them.
 
 ## Review-loop cap: 8 rounds
 
-One round is one review of a pushed change plus the fix that answers it. Count rounds per pull request or branch, across every agent and session. Before each review, write the round number in the pull request description, so the count does not depend on an agent's memory.
+One round is one independent review of a pushed change, counted when the review starts. Count rounds per pull request, across every agent and session; open a draft one before the first review. Before each review, write the round number in its description.
 
 - **Round 3:** Approach check. If blockers are not falling, redesign or cut scope now.
-- **Round 4:** Spec freeze. Stop widening the threat boundary to chase new adversarial edge cases. Log out-of-scope findings as follow-up tickets.
-- **3 new finding classes in a row:** Stop patching. The approach is wrong; redesign or cut.
-- **Round 8:** Hard stop. The loop ends here, whatever state it is in.
+- **Round 4:** Spec freeze. Stop widening the agreed scope to chase new adversarial edge cases. Log out-of-scope findings as follow-up tickets.
+- **A third new class of finding:** once reviews after round 1 have raised three kinds of problem that round 1 did not, consecutive or not, stop patching. Redesign or cut.
+- **The last round the cap allows (8):** Hard stop. That review runs; when its result is in, make no further fix and start no further review.
 
 At the hard stop:
 
