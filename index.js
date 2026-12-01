@@ -36,8 +36,11 @@ Usage:
   00system memory <command> [options]    Local Markdown vault & MCP server (alias: vault)
   00system zero   <command> [options]    Household manager, daily rounds, doctor & OS schedule
   00system lab    <command> [options]    Disposable offline quarantine lab
+  00system coding <enable|disable|status>  Opt-in guardrails for AI agents that write code
+  00system guard  <command> <ref>        Review-loop circuit breaker for pull requests and branches
 
-Run \`00system memory --help\`, \`00system zero --help\`, or \`00system lab --help\` for subcommands.
+Run \`00system memory --help\`, \`00system zero --help\`, \`00system lab --help\`,
+\`00system coding --help\`, or \`00system guard --help\` for subcommands.
 `;
 
 async function run() {
@@ -87,6 +90,11 @@ async function run() {
   if (command === 'zero') {
     const { main } = require('./lib/zero/cli');
     await main(args);
+    return;
+  }
+  if (command === 'coding' || command === 'guard') {
+    const { main } = require('./lib/coding/cli');
+    await main(command, args);
     return;
   }
   if (command === 'lab') {

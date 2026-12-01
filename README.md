@@ -2,7 +2,7 @@
 
 A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.
 
-The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture hooks use POSIX shell syntax. Requires Node.js `>= 22.13.0` (built-in SQLite FTS5) and zero LLM API keys.
+The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture and guard hooks use POSIX shell syntax. Requires Node.js `>= 22.13.0` (built-in SQLite FTS5) and zero LLM API keys.
 
 ## Quick start
 
@@ -11,7 +11,7 @@ npm install -g 00system   # or from a local checkout: npm install -g .
 00system
 ```
 
-Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, and daily drift checks. Setup skips connections, transcript capture, and backups unless you choose them.
+Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, coding guardrails, and daily drift checks. Setup skips connections, transcript capture, coding guardrails, and backups unless you choose them.
 
 Backups copy the vault as readable files, including any captured conversations. Choosing a cloud folder shares that copy with your sync provider.
 
@@ -48,6 +48,41 @@ This creates your local Markdown vault (default `~/.00system/memory`), writes `.
 # Remove 00system's MCP configuration and hooks
 00system memory disconnect codex
 ```
+
+### Coding guardrails (opt-in)
+
+For people who run AI agents that write code or open pull requests. Everyone else can skip it: setup asks, and the default is No.
+
+```bash
+00system setup --coding [--max-review-rounds 8]   # or answer yes in the wizard; --no-coding turns it off
+00system coding enable [--max-review-rounds 8]    # cap is a whole number from 1 to 20
+00system coding status
+00system coding disable
+
+00system guard record owner/repo@branch [--kind review|push]   # count one round
+00system guard check owner/repo@branch [--kind review|push]    # read only
+00system guard status                                          # tracked refs and tripped breakers
+00system guard reset owner/repo@branch                         # for a human, not an agent
+```
+
+Enabling adds two layers:
+
+- **Rules:** `crew/coding.md` plus one marked block in `crew/shared.md`: isolated branches, independent review before merge, checkpoints at rounds 3 and 4, and a hard stop at the cap (default 8). Text outside the block is never touched, and a `coding.md` you have edited is left alone. On a pinned or strict vault, run the `next_steps` the command prints (usually `00system memory pin`).
+- **Circuit breaker:** `00system guard` counts rounds per pull request or branch. A ref's round count is the larger of its reviews and its pushes. A request past the cap exits `2` with instructions to stop, stop watching, and report, plus the reset command for the human. Morning rounds flags every ref at or past the cap.
+
+| Harness | Enforcement |
+|---|---|
+| Claude Code | `PreToolUse` shell hook |
+| Codex | `PreToolUse` shell hook. Codex skips new or changed hooks until you trust them: run `/hooks` inside Codex |
+| Antigravity | Rules only (prompt-governed). Agents can still call `00system guard` |
+
+Tools you connect later with `00system memory connect` get the hook too, unless you pass `--no-hooks`.
+
+The hook counts `git push` to a non-default branch, `codex review`, and `gh pr comment` that asks for `@codex review` or `@claude review`. It counts attempts, so a push that later fails still spends a round. A comment on pull request 12 is counted as `owner/repo#12`, separately from pushes to `owner/repo@branch`. It also refuses `guard reset`, `coding enable`, `coding disable`, disconnects, and setup with coding flags when an agent runs them.
+
+The hook reads shell command text. It is a speed bump for a looping agent, not a security boundary: scripts, aliases, other tools, and web pages get past it.
+
+`coding disable` removes the marked block, an unedited `coding.md`, and the guard hooks. Capture hooks and round counters stay.
 
 ### Inspect untrusted repos, packages, and archives in the Lab
 

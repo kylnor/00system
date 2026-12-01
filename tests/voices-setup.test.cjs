@@ -300,7 +300,8 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
       path.join(icloudRoot, '00system-live', '00system-backups'), // Step 4: explicitly choose the backup path
       'claude,codex',                         // Step 5: connect Claude and Codex
       '',                                     // Step 5: keep transcript capture off
-      'y',                                    // Step 6: enable morning rounds
+      '',                                     // Step 6: coding guardrails default to No
+      'y',                                    // Step 7: enable morning rounds
     ];
     for (const line of answers) stdin.write(`${line}\n`);
     stdin.end();
@@ -437,7 +438,7 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
     const intOut = new PassThrough();
     let intTranscript = '';
     intOut.on('data', chunk => { intTranscript += chunk.toString('utf8'); });
-    for (const line of ['y', 'casey', 'scout', 'default', 'skip', 'skip', 'n']) intIn.write(`${line}\n`);
+    for (const line of ['y', 'casey', 'scout', 'default', 'skip', 'skip', 'n', 'n']) intIn.write(`${line}\n`);
     intIn.end();
     const intExplicitRes = await runSetupWizard({
       root: path.join(intCloudHome, 'Box', 'my-live-vault'),
@@ -476,6 +477,10 @@ test('npm pack allowlist ships runtime, templates/voices, docs, and excludes tes
   assert.ok(paths.has('templates/voices/systems-concierge.md'));
   assert.ok(paths.has('templates/voices/terse-operator.md'));
   assert.ok(paths.has('docs/ZERO.md'));
+  assert.ok(paths.has('templates/coding.md'));
+  for (const name of ['settings', 'guard', 'rules', 'manage', 'hook', 'cli']) {
+    assert.ok(paths.has(`lib/coding/${name}.js`), `lib/coding/${name}.js must ship`);
+  }
   assert.equal(paths.has('docs/v1-design-and-plan.md'), false);
   assert.equal([...paths].some(p => p.startsWith('tests/')), false, 'tests/ must not be shipped in npm tarball');
 });
