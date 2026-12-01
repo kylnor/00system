@@ -1,6 +1,9 @@
 'use strict';
 
 const test = require('node:test');
+// Tests must never reach a developer's real harness config.
+delete process.env.CODEX_HOME;
+delete process.env.CLAUDE_CONFIG_DIR;
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -323,3 +326,225 @@ test('morning rounds flags a breaker at the cap, doctor copes, and backup skips 
   box.ok(['guard', 'reset', 'acme/widgets#7', ...root]);
   assert.equal(box.run(['zero', 'rounds', ...root]).status, 0);
 }));
+
+// A throwaway repository with one commit on `main` and the named extra branches.
+function makeRepo(box, name, branches = []) {
+  const repo = path.join(box.base, name);
+  fs.mkdirSync(repo);
+  const git = (...args) => {
+    const res = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+      env: box.env,
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, `git ${args.join(' ')}\n${res.stderr}`);
+    return res.stdout.trim();
+  };
+  git('init', '--quiet', '--initial-branch=main');
+  git('remote', 'add', 'origin', `https://github.com/acme/${name}.git`);
+  git('commit', '--quiet', '--allow-empty', '-m', 'one');
+  for (const branch of branches) git('branch', branch);
+  return { repo, git };
+}
+
+const refsOf = (command, cwd) => analyze(command, cwd).actions.map(a => `${a.kind} ${a.ref}`).sort();
+
+test('guard hooks follow CODEX_HOME and CLAUDE_CONFIG_DIR', withSandbox(box => {
+  box.env.CODEX_HOME = path.join(box.base, 'codex-home');
+  box.env.CLAUDE_CONFIG_DIR = path.join(box.base, 'claude-home');
+  box.setup('--coding', '--connect', 'claude,codex');
+  const guardsAt = file => Object.values(JSON.parse(fs.readFileSync(file, 'utf8')).hooks).flat()
+    .flatMap(group => group.hooks).filter(h => h.command.includes(' guard hook --root '));
+  const files = [
+    path.join(box.env.CODEX_HOME, 'hooks.json'),
+    path.join(box.env.CLAUDE_CONFIG_DIR, 'settings.json'),
+  ];
+  for (const file of files) assert.equal(guardsAt(file).length, 1, file);
+  assert.equal(fs.existsSync(path.join(box.env.CLAUDE_CONFIG_DIR, '.claude.json')), true);
+  for (const unused of ['.codex', '.claude', '.claude.json']) {
+    assert.equal(fs.existsSync(path.join(box.home, unused)), false, unused);
+  }
+  const status = box.ok(['coding', 'status', '--root', box.vault]);
+  assert.deepEqual(status.harnesses.map(h => h.harness).sort(), ['claude', 'codex']);
+  box.ok(['coding', 'disable', '--root', box.vault]);
+  for (const file of files) assert.equal(guardsAt(file).length, 0, file);
+}));
+
+test('connecting another vault retires the guard left by the previous one', withSandbox(box => {
+  box.setup('--coding', '--connect', 'claude');
+  assert.equal(box.guards('.claude/settings.json').length, 1);
+  const other = path.join(box.base, 'other-vault');
+  box.ok(['setup', '--yes', '--json', '--root', other, '--owner', 'alex', '--synth', 'pilot',
+    '--backup', 'skip', '--no-schedule', '--connect', 'skip', '--no-coding']);
+  box.ok(['memory', 'connect', 'claude', '--root', other, '--no-hooks']);
+  assert.equal(box.guards('.claude/settings.json').length, 0);
+
+  // Reconnecting a vault keeps its own guard.
+  box.ok(['memory', 'connect', 'claude', '--root', box.vault]);
+  box.ok(['memory', 'connect', 'claude', '--root', box.vault, '--no-hooks']);
+  assert.equal(box.guards('.claude/settings.json').length, 1);
+}));
+
+test('a symlinked or malformed hooks file is refused before anything is written', withSandbox(box => {
+  box.setup();
+  box.ok(['memory', 'connect', 'claude', '--root', box.vault]);
+  const settings = path.join(box.home, '.claude', 'settings.json');
+  const shared = box.read('crew/shared.md');
+  const refused = pattern => {
+    const res = box.run(['coding', 'enable', '--root', box.vault]);
+    assert.equal(res.status, 1, res.stdout);
+    assert.match(res.stderr, pattern);
+    assert.equal(box.read('crew/shared.md'), shared);
+    assert.equal(box.exists('crew/coding.md'), false);
+  };
+
+  const real = path.join(box.base, 'real-settings.json');
+  fs.writeFileSync(real, '{}\n');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.rmSync(settings, { force: true });
+  fs.symlinkSync(real, settings);
+  refused(/symbolic link/);
+  assert.equal(fs.lstatSync(settings).isSymbolicLink(), true);
+  assert.equal(fs.readFileSync(real, 'utf8'), '{}\n');
+
+  fs.rmSync(settings);
+  for (const bad of ['[]', '{"hooks": []}', '{"hooks": {"PreToolUse": {}}}']) {
+    fs.writeFileSync(settings, bad);
+    refused(/expected hooks layout/);
+    assert.equal(fs.readFileSync(settings, 'utf8'), bad);
+  }
+}));
+
+test('an unreadable review policy stops enable before the first write', withSandbox(box => {
+  box.setup();
+  const shared = box.read('crew/shared.md');
+  fs.mkdirSync(path.join(box.vault, '.00system'), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(box.vault, '.00system', 'rounds-baseline.json'), '{}', { mode: 0o600 });
+  fs.rmSync(path.join(box.vault, '.00system', 'rounds-baseline.json'));
+  fs.symlinkSync(path.join(box.base, 'elsewhere'), path.join(box.vault, '.00system', 'rounds-baseline.json'));
+  const res = box.run(['coding', 'enable', '--root', box.vault]);
+  assert.equal(res.status, 1, res.stdout);
+  assert.equal(box.read('crew/shared.md'), shared);
+  assert.equal(box.exists('crew/coding.md'), false);
+}));
+
+test('enable then disable restores shared.md byte for byte and marks a kept guide off', withSandbox(box => {
+  box.setup();
+  const root = ['--root', box.vault];
+  const sharedFile = path.join(box.vault, 'crew', 'shared.md');
+  for (const original of ['# Shared\n', '# Shared', '# Shared\n\n\n', '# Shared\r\nCRLF line\r\n', '']) {
+    fs.writeFileSync(sharedFile, original);
+    box.ok(['coding', 'enable', ...root]);
+    box.ok(['coding', 'disable', ...root]);
+    assert.equal(box.read('crew/shared.md'), original, JSON.stringify(original));
+  }
+
+  box.ok(['coding', 'enable', ...root]);
+  const guideFile = path.join(box.vault, 'crew', 'coding.md');
+  fs.appendFileSync(guideFile, '\nMy own rule.\n');
+  const edited = box.read('crew/coding.md');
+  assert.equal(box.ok(['coding', 'disable', ...root]).rules.guide, 'kept_custom');
+  const off = box.read('crew/coding.md');
+  assert.match(off, /guardrails are off/);
+  assert.ok(off.endsWith(edited));
+  box.ok(['coding', 'disable', ...root]);
+  assert.equal(box.read('crew/coding.md'), off);
+  assert.equal(box.ok(['coding', 'enable', ...root]).rules.guide, 'kept_custom');
+  assert.equal(box.read('crew/coding.md'), edited);
+}));
+
+test('counters reject a bad shape and are never silently evicted', withSandbox(box => {
+  box.setup('--coding', '--max-review-rounds', '2');
+  const stateFile = path.join(box.vault, '.00system', 'coding-guard.json');
+  const write = refs => fs.writeFileSync(stateFile, JSON.stringify({ schema: 1, refs }), { mode: 0o600 });
+  write([]);
+  assert.match(box.run(['guard', 'status', '--root', box.vault]).stderr, /damaged/);
+
+  const entry = updated => ({ review: 1, push: 0, refused: 0, updated_at: updated });
+  const full = updated => Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`acme/r@b${i}`, entry(updated)]));
+  const count = () => Object.keys(JSON.parse(fs.readFileSync(stateFile, 'utf8')).refs).length;
+
+  write(full(new Date().toISOString()));
+  const record = () => box.run(['guard', 'record', 'acme/r@new', '--root', box.vault]);
+  const full500 = record();
+  assert.equal(full500.status, 1, full500.stdout);
+  assert.match(full500.stderr, /already tracks 500 refs/);
+  assert.equal(count(), 500);
+
+  const old = full('2000-01-01T00:00:00.000Z');
+  old['acme/r@b0'] = { review: 2, push: 0, refused: 0, updated_at: '1999-01-01T00:00:00.000Z' };
+  write(old);
+  const made = record();
+  assert.equal(made.status, 0, made.stderr);
+  const kept = JSON.parse(fs.readFileSync(stateFile, 'utf8')).refs;
+  assert.equal(count(), 500);
+  assert.ok(kept['acme/r@b0'], 'a counter at the cap is not evicted');
+}));
+
+test('multi-branch pushes count each changed branch on the remote they go to', withSandbox(box => {
+  const { repo, git } = makeRepo(box, 'widgets', ['one', 'two', 'same']);
+  git('remote', 'add', 'fork', 'https://github.com/someone/widgets-fork.git');
+  git('update-ref', 'refs/remotes/origin/same', 'refs/heads/same');
+  git('update-ref', 'refs/remotes/origin/one', 'refs/heads/one');
+  git('commit', '--quiet', '--allow-empty', '-m', 'two');
+  git('branch', '-f', 'one', 'HEAD');
+
+  const changed = ['push acme/widgets@one', 'push acme/widgets@two'];
+  assert.deepEqual(refsOf('git push --all origin', repo), changed);
+  assert.deepEqual(refsOf("git push origin 'refs/heads/*:refs/heads/*'", repo), changed);
+  assert.deepEqual(refsOf('git push origin :', repo), ['push acme/widgets@one']);
+  assert.deepEqual(refsOf('git push fork two', repo), ['push someone/widgets-fork@two']);
+  assert.deepEqual(refsOf('git push --repo=fork', repo), []);
+  git('checkout', '--quiet', 'two');
+  assert.deepEqual(refsOf('git push --repo=fork', repo), ['push someone/widgets-fork@two']);
+  assert.deepEqual(refsOf('git push -onotify=none origin two', repo), ['push acme/widgets@two']);
+  git('config', 'branch.two.pushRemote', 'fork');
+  assert.deepEqual(refsOf('git push', repo), ['push someone/widgets-fork@two']);
+}));
+
+test('one command spends one round however it spells the push', withSandbox(box => {
+  box.setup('--coding', '--max-review-rounds', '2');
+  const { repo, git } = makeRepo(box, 'widgets');
+  git('checkout', '--quiet', '-b', 'feature');
+  assert.equal(box.hook('git push || git push --set-upstream origin feature', repo).status, 0);
+  const [info] = box.ok(['guard', 'status', '--root', box.vault]).refs;
+  assert.equal(info.push, 1);
+}));
+
+test('review requests are seen in attached, stdin, variable, and review forms', withSandbox(box => {
+  const { repo } = makeRepo(box, 'widgets');
+  const expected = ['review acme/widgets#7'];
+  for (const command of [
+    'gh pr comment 7 -b"@codex review"',
+    'gh pr comment 7 --body="@codex review"',
+    'gh pr comment 7 -Racme/widgets -b "@codex review"',
+    'gh pr review 7 --comment -b "@claude review"',
+    "gh pr comment 7 --body-file - <<'EOF'\n@codex review\nEOF",
+    'echo "@codex review" | gh pr comment 7 -F -',
+    'msg="@codex review"; gh pr comment 7 --body "$msg"',
+    "echo '@codex review' > note.txt && gh pr comment 7 --body-file note.txt",
+  ]) {
+    assert.deepEqual(refsOf(command, repo), expected, command);
+  }
+  assert.deepEqual(refsOf('gh pr comment 7 -b "thanks"', repo), []);
+}));
+
+test('changing the wiring is a human-only command', () => {
+  const blocked = command => analyze(command, os.tmpdir()).forbidden.length;
+  for (const command of [
+    '00system zero setup --no-coding',
+    'npx 00system setup --yes --connect claude',
+    '00system setup --owner -h',
+    '00system start',
+    '00system memory connect claude --root /tmp/x',
+    '00system vault connect codex --synth --dry-run',
+    'node /opt/00system/index.js zero setup --coding --max-review-rounds 20',
+  ]) assert.equal(blocked(command), 1, command);
+  for (const command of [
+    '00system setup --help',
+    '00system coding enable --help',
+    '00system memory connect claude --dry-run',
+    '00system coding status',
+    '00system guard record acme/widgets#7',
+    '00system zero rounds',
+  ]) assert.equal(blocked(command), 0, command);
+});

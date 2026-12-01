@@ -1,6 +1,9 @@
 'use strict';
 
 const test = require('node:test');
+// Tests must never reach a developer's real harness config.
+delete process.env.CODEX_HOME;
+delete process.env.CLAUDE_CONFIG_DIR;
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');

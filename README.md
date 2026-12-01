@@ -67,7 +67,7 @@ For people who run AI agents that write code or open pull requests. Everyone els
 
 Enabling adds two layers:
 
-- **Rules:** `crew/coding.md` plus one marked block in `crew/shared.md`: isolated branches, independent review before merge, checkpoints at rounds 3 and 4, and a hard stop at the cap (default 8). Text outside the block is never touched, and a `coding.md` you have edited is left alone. On a pinned or strict vault, run the `next_steps` the command prints (usually `00system memory pin`).
+- **Rules:** `crew/coding.md` plus one marked block in `crew/shared.md`: isolated branches, independent review before merge, checkpoints at rounds 3 and 4, and a hard stop at the cap (default 8). Text outside the block is never touched, and a `coding.md` you have edited is never rewritten with new rules. On a pinned or strict vault, run the `next_steps` the command prints (usually `00system memory pin`).
 - **Circuit breaker:** `00system guard` counts rounds per pull request or branch. A ref's round count is the larger of its reviews and its pushes. A request past the cap exits `2` with instructions to stop, stop watching, and report, plus the reset command for the human. Morning rounds flags every ref at or past the cap.
 
 | Harness | Enforcement |
@@ -76,13 +76,19 @@ Enabling adds two layers:
 | Codex | `PreToolUse` shell hook. Codex skips new or changed hooks until you trust them: run `/hooks` inside Codex |
 | Antigravity | Rules only (prompt-governed). Agents can still call `00system guard` |
 
-Tools you connect later with `00system memory connect` get the hook too, unless you pass `--no-hooks`.
+Tools you connect later with `00system memory connect` get the hook too, unless you pass `--no-hooks`. The hook goes into the same config directory the tool reads, including one set with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. A tool points at one vault, so connecting it to another vault removes the previous vault's guard hook. A hooks file that is a symbolic link or has an unexpected layout is refused rather than rewritten.
 
-The hook counts `git push` to a non-default branch, `codex review`, and `gh pr comment` that asks for `@codex review` or `@claude review`. It counts attempts, so a push that later fails still spends a round. A comment on pull request 12 is counted as `owner/repo#12`, separately from pushes to `owner/repo@branch`. It also refuses `guard reset`, `coding enable`, `coding disable`, disconnects, and setup with coding flags when an agent runs them.
+The hook counts `git push` to a non-default branch, `codex review`, and a `gh pr comment` or `gh pr review` that asks for `@codex review` or `@claude review`. A push with `--all`, `--mirror`, or a wildcard counts each local branch the remote does not already have in that state. One command spends at most one round per ref and kind. It counts attempts, so a push that later fails still spends a round.
+
+A review request that names pull request 12 is counted as `owner/repo#12`, separately from pushes to `owner/repo@branch`. One that names a branch, or names nothing, is counted under `owner/repo@branch`. The hook does not ask GitHub which branch a number belongs to, so one loop can hold two counters, and each stops at the cap on its own.
+
+When an agent runs them, the hook also refuses the commands that change the wiring: `guard reset`, `coding enable`, `coding disable`, `setup` and `start`, and `memory connect` or `disconnect` (a `--dry-run` preview is allowed).
 
 The hook reads shell command text. It is a speed bump for a looping agent, not a security boundary: scripts, aliases, other tools, and web pages get past it.
 
-`coding disable` removes the marked block, an unedited `coding.md`, and the guard hooks. Capture hooks and round counters stay.
+`coding disable` removes the marked block, an unedited `coding.md`, and the guard hooks. An edited `coding.md` stays, with a note on top saying its rules are off. Capture hooks and round counters stay.
+
+The guard tracks up to 500 refs. To make room it drops only counters that are below the cap and untouched for 30 days. When none qualifies it refuses to count, and the hook blocks the command until a human resets finished refs.
 
 ### Inspect untrusted repos, packages, and archives in the Lab
 

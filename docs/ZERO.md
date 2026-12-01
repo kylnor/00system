@@ -85,7 +85,7 @@ When `00system zero schedule on` writes the OS unit/plist files but `systemctl -
 
 ## Coding Guardrails
 
-Opt-in, and off by default. The rules live in `crew/coding.md` with a short marked block in `crew/shared.md`. The setting and cap are stored per vault in the 00system config file. Round counters live in `.00system/coding-guard.json`, which is gitignored and excluded from backups. See the [README](../README.md#coding-guardrails-opt-in) for what the hook counts, per-harness enforcement, and its limits.
+Opt-in, and off by default. The rules live in `crew/coding.md` with a short marked block in `crew/shared.md`. The setting and cap are stored per vault in the 00system config file. Round counters live in `.00system/coding-guard.json`, which is gitignored and excluded from backups. Disabling keeps the counters, and keeps a `crew/coding.md` you edited with a note that its rules are off. See the [README](../README.md#coding-guardrails-opt-in) for what the hook counts, per-harness enforcement, and its limits.
 
 ## Clean-Window Handoff
 
