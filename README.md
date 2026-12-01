@@ -76,19 +76,19 @@ Enabling adds two layers:
 | Codex | `PreToolUse` shell hook. Codex skips new or changed hooks until you trust them: run `/hooks` inside Codex |
 | Antigravity | Rules only (prompt-governed). Agents can still call `00system guard` |
 
-Tools you connect later with `00system memory connect` get the hook too, unless you pass `--no-hooks`. The hook goes into the same config directory the tool reads, including one set with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. A tool points at one vault, so connecting it to another vault removes the previous vault's guard hook. A hooks file that is a symbolic link or has an unexpected layout is refused rather than rewritten.
+Tools you connect later with `00system memory connect` get the hook too, unless you pass `--no-hooks`. The hook goes into the same config directory the tool reads, including one set with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. A tool points at one vault, so connecting it to another vault removes the previous vault's guard hook. A change to the guard hook is refused when the hooks file is a symbolic link, is not a regular file, or has an unexpected layout. Only a hook entry in the exact form 00system writes is ever changed or removed. `coding enable`, `coding disable`, and a `setup` that turns guardrails on or off also refuse a 00system config file that is a symbolic link or not a regular file.
 
-The hook counts `git push` to a non-default branch, `codex review`, and a `gh pr comment` or `gh pr review` that asks for `@codex review` or `@claude review`. A push with `--all`, `--mirror`, or a wildcard counts each local branch the remote does not already have in that state. One command spends at most one round per ref and kind. It counts attempts, so a push that later fails still spends a round.
+The hook counts `git push` to a non-default branch, `codex review`, and a `gh pr comment` or `gh pr review` that asks for `@codex review` or `@claude review`. A push with no branch named follows `remote.<name>.mirror`, `remote.<name>.push`, and `push.default`. A push with `--all`, `--mirror`, or a wildcard counts each local branch that differs from the local remote-tracking ref. The hook makes no network calls, so a stale tracking ref can hide a branch the push would create. For a comment body that comes from a file, stdin, or a variable, the hook reads the command text and the readable files it names, and counts when any of them asks for a review. It may count one too many. One command spends at most one round per ref and kind. It counts attempts, so a push that later fails still spends a round.
 
 A review request that names pull request 12 is counted as `owner/repo#12`, separately from pushes to `owner/repo@branch`. One that names a branch, or names nothing, is counted under `owner/repo@branch`. The hook does not ask GitHub which branch a number belongs to, so one loop can hold two counters, and each stops at the cap on its own.
 
-When an agent runs them, the hook also refuses the commands that change the wiring: `guard reset`, `coding enable`, `coding disable`, `setup` and `start`, and `memory connect` or `disconnect` (a `--dry-run` preview is allowed).
+When an agent runs them, the hook also refuses the commands that change the wiring: `guard reset`, `coding enable`, `coding disable`, `setup` and `start`, and `memory connect` or `disconnect` (a `--dry-run` preview is allowed). It recognizes `00system`, the script run directly or through `node`, and the `npx`, `npm`, `pnpm`, `yarn`, and `bun` launchers.
 
-The hook reads shell command text. It is a speed bump for a looping agent, not a security boundary: scripts, aliases, other tools, and web pages get past it.
+The hook reads shell command text, and only the forms above are counted or refused. It is a speed bump for a looping agent, not a security boundary: scripts, aliases, other tools, and web pages get past it.
 
-`coding disable` removes the marked block, an unedited `coding.md`, and the guard hooks. An edited `coding.md` stays, with a note on top saying its rules are off. Capture hooks and round counters stay.
+`coding disable` removes the marked block, an unedited `coding.md`, and the guard hooks. An edited `coding.md` stays, with a note on top saying its rules are off. A file too large to take the note is left as it was. Capture hooks and round counters stay.
 
-The guard tracks up to 500 refs. To make room it drops only counters that are below the cap and untouched for 30 days. When none qualifies it refuses to count, and the hook blocks the command until a human resets finished refs.
+The guard tracks up to 500 refs in a counter file of at most 320 KB. To make room it drops only counters that are below the cap and untouched for 30 days. When none qualifies it refuses to count, and the hook blocks the command until a human resets finished refs.
 
 ### Inspect untrusted repos, packages, and archives in the Lab
 

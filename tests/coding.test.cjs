@@ -13,6 +13,7 @@ const { spawnSync } = require('node:child_process');
 
 const { parseMaxRounds } = require('../lib/coding/settings');
 const { splitCommands, analyze } = require('../lib/coding/hook');
+const { MAX_FILE } = require('../lib/vault/files');
 const { runSetupWizard, detectEnvironment } = require('../lib/zero/setup');
 
 const INDEX_JS = path.resolve(__dirname, '..', 'index.js');
@@ -467,7 +468,7 @@ test('counters reject a bad shape and are never silently evicted', withSandbox(b
   const record = () => box.run(['guard', 'record', 'acme/r@new', '--root', box.vault]);
   const full500 = record();
   assert.equal(full500.status, 1, full500.stdout);
-  assert.match(full500.stderr, /already tracks 500 refs/);
+  assert.match(full500.stderr, /counter file is full \(limit 500 refs/);
   assert.equal(count(), 500);
 
   const old = full('2000-01-01T00:00:00.000Z');
@@ -548,3 +549,167 @@ test('changing the wiring is a human-only command', () => {
     '00system zero rounds',
   ]) assert.equal(blocked(command), 0, command);
 });
+
+test('disconnect and disable refuse a linked or piped hooks file', { skip: process.platform === 'win32' }, withSandbox(box => {
+  box.setup('--coding', '--connect', 'claude');
+  const settings = path.join(box.home, '.claude', 'settings.json');
+  const real = path.join(box.base, 'real-settings.json');
+  fs.renameSync(settings, real);
+  fs.symlinkSync(real, settings);
+  const before = fs.readFileSync(real, 'utf8');
+  const config = path.join(box.home, '.claude.json');
+  const configBefore = fs.readFileSync(config, 'utf8');
+
+  const res = box.run(['memory', 'disconnect', 'claude']);
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /symbolic link/);
+  assert.equal(fs.lstatSync(settings).isSymbolicLink(), true);
+  assert.equal(fs.readFileSync(real, 'utf8'), before);
+  assert.equal(fs.readFileSync(config, 'utf8'), configBefore);
+
+  fs.rmSync(settings);
+  assert.equal(spawnSync('mkfifo', [settings]).status, 0);
+  const root = ['--root', box.vault];
+  for (const args of [['coding', 'disable', ...root], ['coding', 'enable', ...root], ['memory', 'disconnect', 'claude']]) {
+    const piped = box.run(args);
+    assert.equal(piped.status, 1, `${args.join(' ')} hung or succeeded: ${piped.signal || piped.stdout}`);
+    assert.match(piped.stderr, /not a regular file/);
+  }
+}));
+
+test('only the exact 00system guard entry is ever removed', withSandbox(box => {
+  box.setup('--connect', 'claude');
+  const settings = path.join(box.home, '.claude', 'settings.json');
+  const foreign = [
+    "node /opt/my-hook/index.js guard hook --root '/my/project'",
+    `'/usr/bin/node' --no-warnings=ExperimentalWarning '/opt/my-hook/index.js' guard hook --root '${box.vault}'`,
+  ];
+  const data = { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: foreign.map(command => ({ type: 'command', command })) }] } };
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, JSON.stringify(data));
+  const commands = () => box.hooks('.claude/settings.json').map(hook => hook.command);
+
+  box.ok(['coding', 'enable', '--root', box.vault]);
+  for (const command of foreign) assert.ok(commands().includes(command), command);
+  assert.ok(commands().some(command => command.includes(`'${INDEX_JS}' guard hook`)));
+  box.ok(['coding', 'disable', '--root', box.vault]);
+  for (const command of foreign) assert.ok(commands().includes(command), command);
+  assert.equal(commands().some(command => command.includes(`'${INDEX_JS}' guard hook`)), false);
+}));
+
+test('a linked config file is never replaced', { skip: process.platform === 'win32' }, withSandbox(box => {
+  box.setup();
+  const config = box.env.ZEROSYSTEM_CONFIG;
+  const real = path.join(box.base, 'real-config.json');
+  fs.renameSync(config, real);
+  fs.symlinkSync(real, config);
+  const before = fs.readFileSync(real, 'utf8');
+  const shared = box.read('crew/shared.md');
+  for (const args of [
+    ['coding', 'enable', '--root', box.vault],
+    ['setup', '--yes', '--root', box.vault, '--backup', 'skip', '--connect', 'skip', '--no-schedule', '--coding'],
+  ]) {
+    const res = box.run(args);
+    assert.equal(res.status, 1, res.stdout);
+    assert.match(res.stderr, /symbolic link/);
+    assert.equal(fs.lstatSync(config).isSymbolicLink(), true);
+    assert.equal(fs.readFileSync(real, 'utf8'), before);
+    assert.equal(box.read('crew/shared.md'), shared);
+  }
+}));
+
+test('writes never leave a file too large to read back', withSandbox(box => {
+  box.setup('--coding');
+  const root = ['--root', box.vault];
+  const stateFile = path.join(box.vault, '.00system', 'coding-guard.json');
+  const name = i => `${String(i).padStart(3, '0')}${'界'.repeat(197)}`;
+  const refs = {};
+  const serialized = () => `${JSON.stringify({ schema: 1, refs }, null, 2)}\n`;
+  let n = 0;
+  while (Buffer.byteLength(serialized()) <= MAX_FILE) {
+    refs[name(n++)] = { review: 1, push: 0, refused: 0, updated_at: new Date().toISOString() };
+  }
+  delete refs[name(--n)];
+  fs.writeFileSync(stateFile, serialized(), { mode: 0o600 });
+  const res = box.run(['guard', 'record', name(999), ...root]);
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /counter file is full/);
+  assert.equal(box.ok(['guard', 'status', ...root]).tracked, n);
+  box.ok(['guard', 'reset', name(0), ...root]);
+
+  const guideFile = path.join(box.vault, 'crew', 'coding.md');
+  const big = 'x'.repeat(MAX_FILE - 10);
+  fs.writeFileSync(guideFile, big);
+  assert.equal(box.ok(['coding', 'disable', ...root]).rules.guide, 'kept_custom_unmarked');
+  assert.equal(fs.readFileSync(guideFile, 'utf8'), big);
+  assert.equal(box.ok(['coding', 'enable', ...root]).rules.guide, 'kept_custom');
+}));
+
+test('a bare push follows the configured refspec and push.default', withSandbox(box => {
+  const { repo, git } = makeRepo(box, 'widgets', ['feature', 'another']);
+  git('checkout', '--quiet', 'feature');
+  git('config', 'push.default', 'simple');
+  assert.deepEqual(refsOf('git push origin', repo), ['push acme/widgets@feature']);
+
+  git('config', 'remote.origin.push', 'refs/heads/another:refs/heads/release-preview');
+  assert.deepEqual(refsOf('git push origin', repo), ['push acme/widgets@release-preview']);
+  assert.deepEqual(refsOf('git push', repo), ['push acme/widgets@release-preview']);
+  assert.deepEqual(refsOf('git push origin feature', repo), ['push acme/widgets@feature']);
+  git('config', '--unset', 'remote.origin.push');
+
+  git('config', 'push.default', 'upstream');
+  git('config', 'branch.feature.merge', 'refs/heads/target');
+  assert.deepEqual(refsOf('git push', repo), ['push acme/widgets@target']);
+  git('config', 'push.default', 'nothing');
+  assert.deepEqual(refsOf('git push', repo), []);
+  git('config', 'push.default', 'matching');
+  git('update-ref', 'refs/remotes/origin/another', 'refs/heads/another');
+  git('commit', '--quiet', '--allow-empty', '-m', 'more');
+  git('branch', '-f', 'another', 'HEAD');
+  assert.deepEqual(refsOf('git push', repo), ['push acme/widgets@another']);
+
+  git('config', 'remote.origin.mirror', 'true');
+  assert.ok(refsOf('git push', repo).includes('push acme/widgets@feature'));
+}));
+
+test('a comment body that arrives by redirect or is written first still counts', withSandbox(box => {
+  const { repo } = makeRepo(box, 'widgets');
+  const expected = ['review acme/widgets#7'];
+  fs.writeFileSync(path.join(repo, 'request.md'), '@codex review\n');
+  fs.writeFileSync(path.join(repo, 'thanks.md'), 'thanks\n');
+  for (const command of [
+    'gh pr comment 7 -F - < request.md',
+    'cat request.md | gh pr comment 7 --body-file -',
+    'echo "@codex review" > thanks.md && gh pr comment 7 -F thanks.md',
+    'gh pr comment 7 --body "$(cat request.md)"',
+  ]) assert.deepEqual(refsOf(command, repo), expected, command);
+  for (const command of ['gh pr comment 7 -F - < thanks.md', 'gh pr comment 7 -F thanks.md']) {
+    assert.deepEqual(refsOf(command, repo), [], command);
+  }
+}));
+
+test('relative scripts and package launchers cannot run human-only commands', () => {
+  const checkout = path.dirname(INDEX_JS);
+  const blocked = (command, cwd = checkout) => analyze(command, cwd).forbidden.length;
+  for (const command of [
+    'node index.js coding disable',
+    './index.js guard reset acme/widgets#7',
+    'node . coding disable',
+    'node --require ./hook.js index.js coding disable',
+    'npm exec --package 00system -- 00system coding disable',
+    'npm exec --package=00system -- 00system coding disable',
+    'npx -p 00system 00system guard reset acme/widgets#7',
+    "npm exec -c '00system coding disable'",
+    "npx --call='00system coding disable'",
+  ]) assert.equal(blocked(command), 1, command);
+  for (const command of ['npm test', 'node index.js guard status', 'npm exec --package 00system -- 00system coding status']) {
+    assert.equal(blocked(command), 0, command);
+  }
+  assert.equal(blocked('node index.js coding disable', os.tmpdir()), 0);
+});
+
+test('a setup rerun still reports the hook installed earlier', withSandbox(box => {
+  box.setup('--coding', '--connect', 'claude');
+  const rerun = box.setup();
+  assert.deepEqual(rerun.coding.harnesses.map(h => [h.harness, h.guard_hook]), [['claude', 'installed']]);
+}));
