@@ -594,7 +594,7 @@ test('MCP stdio exposes parameter descriptions, strict schemas, and field-level 
           if (!line) continue;
           const parsed = JSON.parse(line);
           lines.push(parsed);
-          if (parsed.id === 4) {
+          if (parsed.id === 6) {
             clearTimeout(timer);
             resolve();
           }
@@ -616,6 +616,17 @@ test('MCP stdio exposes parameter descriptions, strict schemas, and field-level 
       jsonrpc: '2.0', id: 4, method: 'tools/call',
       params: { name: 'recall_read', arguments: { id: 'demo-record', start_column: 1 } },
     }) + '\n');
+    proc.stdin.write(JSON.stringify({
+      jsonrpc: '2.0', id: 5, method: 'tools/call',
+      params: { name: 'recall_log', arguments: { key: 'bad key!', kind: 'note', title: 'T', body: 'B' } },
+    }) + '\n');
+    proc.stdin.write(JSON.stringify({
+      jsonrpc: '2.0', id: 6, method: 'tools/call',
+      params: {
+        name: 'recall_log',
+        arguments: { key: 'ok-key', kind: 'note', title: 'T', body: 'B', synthetic_secret_prop_marker: 'x' },
+      },
+    }) + '\n');
 
     await gotResponses;
     proc.kill();
@@ -635,11 +646,20 @@ test('MCP stdio exposes parameter descriptions, strict schemas, and field-level 
 
     const missingTargetResp = lines.find(m => m.id === 3);
     assert.equal(missingTargetResp.result.isError, true);
-    assert.match(missingTargetResp.result.content[0].text, /Provide a record ID or vault-relative path\./);
+    assert.match(missingTargetResp.result.content[0].text, /Invalid tool arguments:.*Provide a record ID or vault-relative path\./);
 
     const missingStartLineResp = lines.find(m => m.id === 4);
     assert.equal(missingStartLineResp.result.isError, true);
-    assert.match(missingStartLineResp.result.content[0].text, /Provide start_line for a column read\./);
+    assert.match(missingStartLineResp.result.content[0].text, /Invalid tool arguments:.*Provide start_line for a column read\./);
+
+    const malformedKeyResp = lines.find(m => m.id === 5);
+    assert.equal(malformedKeyResp.result.isError, true);
+    assert.match(malformedKeyResp.result.content[0].text, /^Invalid tool arguments: key:/);
+
+    const unknownPropResp = lines.find(m => m.id === 6);
+    assert.equal(unknownPropResp.result.isError, true);
+    assert.equal(unknownPropResp.result.content[0].text, 'Invalid tool arguments: Unknown properties are not allowed.');
+    assert.ok(!unknownPropResp.result.content[0].text.includes('synthetic_secret_prop_marker'));
 
     assert.throws(
       () => parseToolArguments(mcpInput.recall_log, { key: 'bad key!', kind: 'note', title: 'T', body: 'B' }),
