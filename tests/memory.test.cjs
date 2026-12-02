@@ -14,7 +14,7 @@ const { acceptLocalCapture } = require('../lib/vault/capture');
 const { approveLocal } = require('../lib/vault/review');
 const { connectHarness, disconnectHarness } = require('../lib/vault/connect');
 const { backupVault, restoreVault } = require('../lib/vault/backup');
-const { input: mcpInput } = require('../lib/vault/cli');
+const { input: mcpInput, parseToolArguments } = require('../lib/vault/cli');
 const { checked, hash } = require('../lib/vault/schema');
 const { resolveVaultRoot } = require('../lib/config');
 
@@ -563,6 +563,88 @@ test('MCP stdio server responds cleanly on JSON-RPC with zero stdout/stderr nois
     const payload = JSON.parse(orientResp.result.content[0].text);
     assert.equal(payload.synth, 'builder');
     assert.equal(payload.trusted[0].path, 'crew/shared.md');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('MCP stdio exposes parameter descriptions, strict schemas, and field-level validation errors', async () => {
+  const base = tempDir();
+  const vaultRoot = path.join(base, 'memory');
+  try {
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
+
+    const proc = spawn(process.execPath, [
+      '--no-warnings=ExperimentalWarning', INDEX_JS, 'memory', 'stdio', '--root', vaultRoot, '--caller', 'builder',
+    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    let stderr = '';
+    proc.stderr.on('data', d => { stderr += d.toString(); });
+
+    const lines = [];
+    let buffer = '';
+    const gotResponses = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('MCP stdio timeout')), 8000);
+      proc.stdout.on('data', chunk => {
+        buffer += chunk.toString();
+        let idx;
+        while ((idx = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (!line) continue;
+          const parsed = JSON.parse(line);
+          lines.push(parsed);
+          if (parsed.id === 4) {
+            clearTimeout(timer);
+            resolve();
+          }
+        }
+      });
+    });
+
+    proc.stdin.write(JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+    }) + '\n');
+    proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+    proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
+    proc.stdin.write(JSON.stringify({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'recall_read', arguments: {} },
+    }) + '\n');
+    proc.stdin.write(JSON.stringify({
+      jsonrpc: '2.0', id: 4, method: 'tools/call',
+      params: { name: 'recall_read', arguments: { id: 'demo-record', start_column: 1 } },
+    }) + '\n');
+
+    await gotResponses;
+    proc.kill();
+
+    assert.equal(stderr.trim(), '', `Expected clean stderr, got: ${stderr}`);
+
+    const listResp = lines.find(m => m.id === 2);
+    const tools = listResp.result.tools;
+    assert.deepEqual(tools.map(t => t.name).sort(), ['orient', 'recall_log', 'recall_read', 'recall_search']);
+    for (const tool of tools) {
+      assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} should forbid additionalProperties`);
+      for (const [propName, propSchema] of Object.entries(tool.inputSchema.properties || {})) {
+        assert.equal(typeof propSchema.description, 'string', `${tool.name}.${propName} missing description`);
+        assert.ok(propSchema.description.trim().length > 0, `${tool.name}.${propName} has empty description`);
+      }
+    }
+
+    const missingTargetResp = lines.find(m => m.id === 3);
+    assert.equal(missingTargetResp.result.isError, true);
+    assert.match(missingTargetResp.result.content[0].text, /Provide a record ID or vault-relative path\./);
+
+    const missingStartLineResp = lines.find(m => m.id === 4);
+    assert.equal(missingStartLineResp.result.isError, true);
+    assert.match(missingStartLineResp.result.content[0].text, /Provide start_line for a column read\./);
+
+    assert.throws(
+      () => parseToolArguments(mcpInput.recall_log, { key: 'bad key!', kind: 'note', title: 'T', body: 'B' }),
+      /Invalid tool arguments:.*key:/,
+    );
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
