@@ -1946,7 +1946,7 @@ test('an injected block that never closes takes everything after its opener with
     assert.equal(sweep(t.vaultRoot, { harness: 'antigravity', source: t.source }).turns.imported, 1);
     const recs = records(t.vaultRoot);
     assert.equal(recs.length, 3);
-    for (const rec of recs) assert.doesNotMatch(rec.raw, /hook_context|FIXTURE-ENVIRONMENT|FIXTURE-METADATA|no closer|damson/);
+    for (const rec of recs) assert.doesNotMatch(rec.raw, /hook_context|USER_REQUEST|FIXTURE-ENVIRONMENT|FIXTURE-METADATA|no closer|damson/);
     assert.equal(recs.filter(rec => rec.raw.includes('Summarize the fig pipeline stages.')).length, 1);
   } finally {
     t.done();
@@ -2349,7 +2349,7 @@ test('a T3 state database that cannot be looked at means unknown, and the sweep 
   }
 });
 
-test('the parts of one prompt are screened as one text: a block one part opens covers the parts after it', () => {
+test('the parts of one prompt are screened as one text: one torn part and none of them stands', () => {
   const t = setup();
   try {
     const event = message => ({ timestamp: AT, type: 'event_msg', payload: { type: 'user_message', message } });
@@ -2358,6 +2358,7 @@ test('the parts of one prompt are screened as one text: a block one part opens c
       ...messages.map(event),
       { timestamp: AT, type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId, last_agent_message: `${ANSWER} (${turnId})` } },
     ];
+    const chunks = Array.from({ length: 8 }, (_, n) => `FIXTURE-CHUNK-${n}`);
     writeLines(codexFile(t.source), [
       codexMeta('cdx-split-parts'),
       // An opener in one part, with nothing to close it.
@@ -2368,16 +2369,150 @@ test('the parts of one prompt are screened as one text: a block one part opens c
       ...turn('turn-c', ['FIXTURE-ONE', 'FIXTURE-TWO</session_context>\nDescribe the rollback.']),
       // Nothing typed is left at all.
       ...turn('turn-d', ['<hook_context>FIXTURE-ONE', 'FIXTURE-TWO']),
+      // The part that closes the inner block also closes an outer one that covers the first part.
+      ...turn('turn-e', ['FIXTURE-ONE', '<hook_context>FIXTURE-TWO', 'FIXTURE-TWO</hook_context> FIXTURE-ONE </session_context>']),
+      // The closer sits in a part past the limit on parts kept.
+      ...turn('turn-f', [...chunks, '</hook_context>\nDescribe the failover after eight chunks.']),
+      // Whole parts stand: a block that opens and closes inside one part only takes itself.
+      ...turn('turn-g', ['<hook_context>FIXTURE-ONE</hook_context>', 'Describe the canary stage.']),
     ]);
     const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
-    assert.equal(result.turns.imported, 3);
-    assert.deepEqual(result.skipped, { injected_preamble: 1 });
+    assert.equal(result.turns.imported, 1);
+    assert.deepEqual(result.skipped, { injected_preamble: 6 });
     const recs = records(t.vaultRoot);
-    assert.equal(recs.length, 3);
-    for (const rec of recs) assert.doesNotMatch(rec.raw, /FIXTURE-ONE|FIXTURE-TWO|hook_context|session_context/);
-    for (const typed of ['Describe the rollout.', 'Describe the cutover.', 'Describe the rollback.']) {
+    assert.equal(recs.length, 1);
+    assert.doesNotMatch(recs[0].raw, /FIXTURE-ONE|FIXTURE-TWO|FIXTURE-CHUNK|hook_context|session_context/);
+    assert.ok(recs[0].raw.includes('Describe the canary stage.'));
+  } finally {
+    t.done();
+  }
+});
+
+test('an injected tag is known in any letter case and with space or attributes inside it', () => {
+  const typed = 'Summarize the fig pipeline stages.';
+  assert.equal(stripInjected(`${typed} <HOOK_CONTEXT>FIXTURE-ONE</HOOK_CONTEXT>`), typed);
+  assert.equal(stripInjected(`${typed} <hook_context >FIXTURE-ONE</hook_context >`), typed);
+  assert.equal(stripInjected(`${typed} <Hook_Context kind="x">FIXTURE-ONE</hook_context>`), typed);
+  assert.equal(stripInjected(`${typed} <SESSION_CONTEXT\n>FIXTURE-ONE`), typed);
+  assert.equal(stripInjected(`FIXTURE-ONE</System-Reminder > ${typed}`), typed);
+});
+
+test('an Antigravity request torn by an injected tag keeps only what is surely typed', () => {
+  const t = setup();
+  try {
+    const source = path.join(t.base, 'ag');
+    let step = 0;
+    const turn = content => {
+      const at = step;
+      step += 4;
+      return [
+        { step_index: at, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: `2026-07-08T14:${String(at).padStart(2, '0')}:00Z`, content },
+        ...agReply(at + 1, `2026-07-08T14:${String(at + 1).padStart(2, '0')}:00Z`, `The decision is to ship region ${at} first.`),
+      ];
+    };
+    const meta = '<ADDITIONAL_METADATA>\nFIXTURE-META\n</ADDITIONAL_METADATA>';
+    writeLines(antigravityFile(source, 'conv-torn'), [
+      // An opener inside the request, and a wrapper of the harness before it.
+      ...turn('<t3_code_instructions>\nFIXTURE-OUTSIDE\n</t3_code_instructions>\n<USER_REQUEST>\nDescribe the rollout plan.\n<hook_context>FIXTURE-INSIDE\n</USER_REQUEST>'),
+      // A closer inside the request, and a wrapper of the harness after it.
+      ...turn('<USER_REQUEST>\nFIXTURE-INSIDE</hook_context>\nDescribe the rollback plan.\n</USER_REQUEST>\n<SYSTEM_MESSAGE>\nFIXTURE-OUTSIDE\n</SYSTEM_MESSAGE>'),
+      // Nothing typed inside the request at all, either way round.
+      ...turn(`<USER_REQUEST>\n<hook_context>FIXTURE-INSIDE\n</USER_REQUEST>\n${meta}`),
+      ...turn(`<USER_REQUEST>\nFIXTURE-INSIDE</hook_context>\n</USER_REQUEST>\n${meta}`),
+      // An injected block that runs across the end of the request.
+      ...turn('<USER_REQUEST>\nDescribe the freeze. <hook_context>FIXTURE-INSIDE</USER_REQUEST> FIXTURE-OUTSIDE </hook_context>'),
+      // An injected opener left outside the request, with a request tag of its own after it.
+      ...turn('<ADDITIONAL_METADATA>\n<USER_REQUEST>FIXTURE-INSIDE in the metadata block</USER_REQUEST>\n<USER_REQUEST>\nDescribe the thaw.\n</USER_REQUEST>'),
+      // A request inside a request, and two requests side by side.
+      ...turn('<USER_REQUEST>\nFIXTURE-OUTSIDE <USER_REQUEST>FIXTURE-INSIDE</USER_REQUEST> tail\n</USER_REQUEST>'),
+      ...turn('<USER_REQUEST>FIXTURE-INSIDE the first block</USER_REQUEST>\n<USER_REQUEST>FIXTURE-OUTSIDE the second</USER_REQUEST>'),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'antigravity', source });
+    assert.equal(result.turns.imported, 2);
+    assert.deepEqual(result.skipped, { injected_preamble: 6 });
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 2);
+    for (const rec of recs) assert.doesNotMatch(rec.raw, /FIXTURE-|USER_REQUEST|hook_context|METADATA|t3_code|SYSTEM_MESSAGE/);
+    for (const typed of ['Describe the rollout plan.', 'Describe the rollback plan.']) {
       assert.equal(recs.filter(rec => rec.raw.includes(typed)).length, 1);
     }
+  } finally {
+    t.done();
+  }
+});
+
+test('a T3 Code prompt inside an Antigravity request gives up only its inner request block', () => {
+  const t = setup();
+  try {
+    const source = path.join(t.base, 'ag');
+    let step = 0;
+    const turn = content => {
+      const at = step;
+      step += 4;
+      return [
+        { step_index: at, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: `2026-07-09T14:${String(at).padStart(2, '0')}:00Z`, content },
+        ...agReply(at + 1, `2026-07-09T14:${String(at + 1).padStart(2, '0')}:00Z`, `The decision is to ship zone ${at} first.`),
+      ];
+    };
+    const meta = '<ADDITIONAL_METADATA>\nFIXTURE-META\n</ADDITIONAL_METADATA>';
+    const rules = '<t3_code_instructions>\nFIXTURE-RULES <cmd>fixture</cmd>\n</t3_code_instructions>';
+    const notes = '<runtime_info>FIXTURE-NOTES</runtime_info>';
+    const wrap = inner => `<USER_REQUEST>\n${inner}\n</USER_REQUEST>\n${meta}`;
+    writeLines(antigravityFile(source, 'conv-t3'), [
+      // The plain shape, with runtime notes after and with nothing after.
+      ...turn(wrap(`${rules}\n\n<user_request>\nDescribe the harbor plan.\n</user_request>\n\n${notes}`)),
+      ...turn(wrap(`${rules}\n<user_request>Describe the depot plan.</user_request>`)),
+      ...turn(wrap(`${rules}\n<user_request>Describe the ferry plan.</user_request>\n<workspace_folders>FIXTURE-NOTES</workspace_folders>`)),
+      // Something typed after the inner block: nothing is unwrapped, so nothing typed is lost.
+      ...turn(wrap(`${rules}\n<user_request>Describe the canal plan.</user_request>\nKEPT-ATTACHMENT\n${notes}`)),
+      // A second inner tag: which block was typed is not known, so the whole request stays.
+      ...turn(wrap(`${rules}\n<user_request>Describe the quay plan.</user_request>\n${notes}\n<user_request>KEPT-SECOND</user_request>`)),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'antigravity', source });
+    assert.equal(result.turns.imported, 5);
+    assert.deepEqual(result.skipped, {});
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 5);
+    const holding = typed => {
+      const found = recs.filter(rec => rec.raw.includes(typed));
+      assert.equal(found.length, 1);
+      return found[0].raw;
+    };
+    for (const typed of ['Describe the harbor plan.', 'Describe the depot plan.', 'Describe the ferry plan.']) {
+      assert.doesNotMatch(holding(typed), /FIXTURE-|USER_REQUEST|user_request|t3_code|runtime_info|workspace_folders|METADATA/);
+    }
+    assert.match(holding('Describe the canal plan.'), /KEPT-ATTACHMENT/);
+    assert.match(holding('Describe the quay plan.'), /KEPT-SECOND/);
+    for (const rec of recs) assert.doesNotMatch(rec.raw, /FIXTURE-META|USER_REQUEST|METADATA/);
+  } finally {
+    t.done();
+  }
+});
+
+test('a T3 data directory linked into or through on the way to an Antigravity log still counts', { skip: process.platform === 'win32' }, () => {
+  const t = setup();
+  try {
+    const origins = at => sweep(t.vaultRoot, { harness: 'antigravity', source: at, dryRun: true }).origins;
+    const lines = [
+      agInput(0, '2026-07-08T14:00:00Z', 'Describe the rollout order for conv-one.'),
+      ...agReply(1, '2026-07-08T14:05:00Z', 'The decision is to ship to one region first.'),
+    ];
+    // The log lives in a T3 data directory and is linked in under a brain that is not in one.
+    const inside = antigravityFile(path.join(t.base, 'data-one', 'providers', 'antigravity'), 'conv-one');
+    writeLines(inside, lines);
+    const plain = path.join(t.base, 'plain', '0'.repeat(64), 'antigravity-acp', 'brain', 'conv-one');
+    fs.mkdirSync(plain, { recursive: true });
+    fs.symlinkSync(path.dirname(path.dirname(inside)), path.join(plain, '.system_generated'), 'dir');
+    assert.deepEqual(origins(path.join(t.base, 'plain')), { unknown: 1 });
+    // The brain inside a T3 data directory is itself a link to storage outside it, and is
+    // reached through one more link.
+    const outside = path.join(t.base, 'storage', 'brain');
+    writeLines(path.join(outside, 'conv-one', '.system_generated', 'logs', 'transcript_full.jsonl'), lines);
+    const acp = path.join(t.base, 'data-two', 'providers', 'antigravity', '0'.repeat(64), 'antigravity-acp');
+    fs.mkdirSync(acp, { recursive: true });
+    fs.symlinkSync(outside, path.join(acp, 'brain'), 'dir');
+    fs.symlinkSync(path.join(acp, 'brain'), path.join(t.base, 'shortcut'), 'dir');
+    assert.deepEqual(origins(path.join(t.base, 'shortcut')), { unknown: 1 });
   } finally {
     t.done();
   }
