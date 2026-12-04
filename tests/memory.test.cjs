@@ -638,6 +638,10 @@ test('MCP stdio exposes parameter descriptions, strict schemas, and field-level 
     assert.deepEqual(tools.map(t => t.name).sort(), ['orient', 'recall_log', 'recall_read', 'recall_search']);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} should forbid additionalProperties`);
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+        assert.equal(typeof tool.annotations?.[hint], 'boolean', `${tool.name} must declare ${hint} as a boolean`);
+      }
+      assert.equal(tool.annotations.readOnlyHint, tool.name !== 'recall_log', `${tool.name} readOnlyHint is wrong`);
       for (const [propName, propSchema] of Object.entries(tool.inputSchema.properties || {})) {
         assert.equal(typeof propSchema.description, 'string', `${tool.name}.${propName} missing description`);
         assert.ok(propSchema.description.trim().length > 0, `${tool.name}.${propName} has empty description`);
