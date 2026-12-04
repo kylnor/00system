@@ -2595,3 +2595,119 @@ test('a link to an Antigravity brain inside a T3 data directory is still inside 
     t.done();
   }
 });
+
+test('what a T3 Code unwrap throws away is screened, and what is typed after the notes is kept', () => {
+  const t = setup();
+  try {
+    const source = path.join(t.base, 'ag');
+    let step = 0;
+    const turn = content => {
+      const at = step;
+      step += 4;
+      return [
+        { step_index: at, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: `2026-07-10T14:${String(at).padStart(2, '0')}:00Z`, content },
+        ...agReply(at + 1, `2026-07-10T14:${String(at + 1).padStart(2, '0')}:00Z`, `The decision is to ship zone ${at} first.`),
+      ];
+    };
+    const wrap = inner => `<USER_REQUEST>${inner}</USER_REQUEST>`;
+    const rules = '<t3_code_instructions>Rules.</t3_code_instructions>';
+    writeLines(antigravityFile(source, 'conv-t3-torn'), [
+      // An injected opener left in the instructions: the inner block may be injected text.
+      ...turn(wrap('<t3_code_instructions>Rules. <hook_context></t3_code_instructions><user_request>FIXTURE-INJECTED-WRAPPER-PAYLOAD</user_request>')),
+      // The same, left in the notes after the block.
+      ...turn(wrap(`${rules}<user_request>FIXTURE-INJECTED-NOTES-PAYLOAD</user_request><runtime_info>Notes. </hook_context></runtime_info>`)),
+      // Typed after a whole notes block: nothing is unwrapped, so the line is not lost.
+      ...turn(wrap(`${rules}<user_request>Describe the blue region plan.</user_request><runtime_info>Fixture notes.</runtime_info>\nKeep the blue region on hold.`)),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'antigravity', source });
+    assert.equal(result.turns.imported, 1);
+    assert.deepEqual(result.skipped, { injected_preamble: 2 });
+    const all = records(t.vaultRoot).map(record => JSON.stringify(record)).join('\n');
+    assert.ok(!all.includes('FIXTURE-INJECTED-WRAPPER-PAYLOAD'));
+    assert.ok(!all.includes('FIXTURE-INJECTED-NOTES-PAYLOAD'));
+    assert.ok(all.includes('Keep the blue region on hold.'));
+  } finally {
+    t.done();
+  }
+});
+
+test('an injected tag split across the parts of one Codex prompt is still a tag', () => {
+  const t = setup();
+  try {
+    const source = path.join(t.base, 'codex');
+    const turn = (id, minute, parts) => [
+      { timestamp: `2026-05-06T08:${minute}:00.000Z`, type: 'event_msg', payload: { type: 'task_started', turn_id: id } },
+      ...parts.map(message => ({ timestamp: `2026-05-06T08:${minute}:00.000Z`, type: 'event_msg', payload: { type: 'user_message', message } })),
+      { timestamp: `2026-05-06T08:${minute}:30.000Z`, type: 'event_msg', payload: { type: 'task_complete', turn_id: id, last_agent_message: `The decision is to roll out stage ${minute} first.` } },
+    ];
+    const filler = Array.from({ length: 8 }, (_, n) => `Describe fixture rollout step ${n}.`);
+    writeLines(codexFile(source), [
+      codexMeta('session-fixture-split'),
+      ...turn('turn-open', '01', ['Describe the fixture rollout plan. <hook_context', '>\nFIXTURE-INJECTED-PAYLOAD-A']),
+      ...turn('turn-close', '02', ['FIXTURE-INJECTED-PAYLOAD-B</hook_context', '>\nDescribe the fixture rollout plan.']),
+      ...turn('turn-name', '03', ['Describe the fixture rollout plan. <hook_con', 'text>\nFIXTURE-INJECTED-PAYLOAD-C']),
+      ...turn('turn-three', '04', ['Describe the fixture rollout plan. <hook_', 'con', 'text>\nFIXTURE-INJECTED-PAYLOAD-D']),
+      // Past the part limit, where the parts are no longer held.
+      ...turn('turn-over', '05', [...filler, 'Then stop. <hook_context', '>\nFIXTURE-INJECTED-PAYLOAD-E']),
+      // An ordinary angle bracket at a seam is not a tag.
+      ...turn('turn-plain', '06', ['Describe the fixture rollout plan where a <', 'b > c holds for KEPT-PLAIN.']),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'codex', source });
+    const all = records(t.vaultRoot).map(record => JSON.stringify(record)).join('\n');
+    assert.ok(!all.includes('FIXTURE-INJECTED-PAYLOAD'));
+    assert.ok(all.includes('KEPT-PLAIN'));
+    assert.equal(result.turns.imported, 1);
+    assert.deepEqual(result.skipped, { injected_preamble: 5 });
+  } finally {
+    t.done();
+  }
+});
+
+test('Antigravity text before a tool part of the same response is not the final reply', () => {
+  const t = setup();
+  try {
+    const source = path.join(t.base, 'ag');
+    const reply = (step, minute, content) => [
+      { step_index: step, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: `2026-07-11T14:${minute}:30Z`, content },
+      { step_index: step + 1, source: 'SYSTEM', type: 'CHECKPOINT', status: 'DONE', created_at: `2026-07-11T14:${minute}:30Z`, content: 'FIXTURE-CHECKPOINT-BODY' },
+    ];
+    writeLines(antigravityFile(source, 'conv-inline'), [
+      agInput(0, '2026-07-11T14:00:00Z', 'Describe the fixture harbor plan in full.'),
+      ...reply(1, '00', [{ type: 'text', text: 'FIXTURE-NARRATION I am checking the harbor.' }, { type: 'tool_result', text: 'FIXTURE-TOOL-RESULT' }]),
+      agInput(4, '2026-07-11T14:04:00Z', 'Describe the fixture depot plan in full.'),
+      ...reply(5, '04', [{ type: 'text', text: 'FIXTURE-NARRATION I am checking the depot.' }, { type: 'tool_result', text: 'FIXTURE-TOOL-RESULT' }, { type: 'thinking', text: 'FIXTURE-THOUGHT' }, { type: 'text', text: 'The decision is to open the depot first.' }]),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'antigravity', source });
+    assert.equal(result.turns.imported, 1);
+    assert.deepEqual(result.skipped, { no_final_reply: 1 });
+    const all = records(t.vaultRoot).map(record => JSON.stringify(record)).join('\n');
+    assert.ok(!all.includes('FIXTURE-NARRATION'));
+    assert.ok(!all.includes('FIXTURE-TOOL-RESULT'));
+    assert.ok(all.includes('open the depot first'));
+  } finally {
+    t.done();
+  }
+});
+
+test('a link in the middle of the path to an Antigravity brain still leads through its T3 data directory', { skip: process.platform === 'win32' }, () => {
+  const t = setup();
+  try {
+    const install = path.join(t.base, 'data', 'providers', 'antigravity', 'install');
+    const outside = path.join(t.base, 'storage', 'acp');
+    const log = path.join(outside, 'brain', 'conv-linked', '.system_generated', 'logs', 'transcript_full.jsonl');
+    writeLines(log, [
+      agInput(0, '2026-07-12T14:00:00Z', 'Describe the fixture harbor plan in full.'),
+      ...agReply(1, '2026-07-12T14:00:30Z', 'The decision is to open the harbor first.'),
+    ]);
+    fs.mkdirSync(install, { recursive: true });
+    fs.symlinkSync(outside, path.join(install, 'antigravity-acp'), 'dir');
+    const shortcut = path.join(t.base, 'shortcut');
+    fs.symlinkSync(install, shortcut, 'dir');
+    // No state database: who started the conversation is not known, by either road.
+    for (const source of [install, shortcut, path.join(shortcut, 'antigravity-acp'), path.join(shortcut, 'antigravity-acp', 'brain')]) {
+      assert.deepEqual(sweep(t.vaultRoot, { harness: 'antigravity', source, dryRun: true }).origins, { unknown: 1 }, source.slice(t.base.length));
+    }
+  } finally {
+    t.done();
+  }
+});
