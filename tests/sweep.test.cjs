@@ -11,9 +11,9 @@ const { spawnSync } = require('node:child_process');
 
 const { initialize } = require('../lib/vault/files');
 const { createVault, checkVault } = require('../lib/vault/store');
-const { acceptLocalCapture } = require('../lib/vault/capture');
-const { sweepSessions, ADAPTER_NAMES } = require('../lib/vault/sweep');
-const { decode } = require('../lib/vault/schema');
+const { acceptLocalCapture, acceptSignedHook } = require('../lib/vault/capture');
+const { sweepSessions, readJsonLines, ADAPTER_NAMES } = require('../lib/vault/sweep');
+const { decode, hash, VaultError } = require('../lib/vault/schema');
 
 const INDEX_JS = path.resolve(__dirname, '..', 'index.js');
 
@@ -172,6 +172,34 @@ function agReply(step, at, reply) {
   ];
 }
 
+// A Codex turn in its smallest form: the typed prompt as an event, then the completion event.
+function codexPlain(turnId, at, prompt, reply) {
+  return [
+    { timestamp: at, type: 'event_msg', payload: { type: 'task_started', turn_id: turnId } },
+    { timestamp: at, type: 'event_msg', payload: { type: 'user_message', message: prompt } },
+    { timestamp: at, type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId, last_agent_message: reply } },
+  ];
+}
+
+function hookFor(vaultRoot, harness = 'codex') {
+  return payload => acceptLocalCapture(vaultRoot, { harness, caller: 'builder', payload, env: {} });
+}
+
+// Both hook phases of one turn. Returns the two results.
+function hookTurn(vaultRoot, session, turnId, at, prompt, reply) {
+  const hook = hookFor(vaultRoot);
+  const id = turnId ? { turn_id: turnId } : {};
+  return [
+    hook({ hook_event_name: 'UserPromptSubmit', session_id: session, ...id, prompt, event_at: at }),
+    hook({ hook_event_name: 'Stop', session_id: session, ...id, last_assistant_message: reply }),
+  ];
+}
+
+const AT = '2026-05-06T08:00:00.000Z';
+const ASK = 'Describe the greengage retry policy.';
+const ANSWER = 'The final decision is to retry the greengage job twice.';
+const NARRATION = 'I am checking the greengage retry policy now.';
+
 const NEVER_WRITTEN = /FIXTURE-(THOUGHT|TOOL-ARGS|TOOL-RESULT|COMMENTARY|AGENTS-INSTRUCTIONS|ENVIRONMENT|METADATA|SYSTEM-BODY|CHECKPOINT-BODY|INTERIM-NARRATION)/;
 
 // ================================================================ Gemini
@@ -190,7 +218,7 @@ test('sweep imports Gemini turns with original timestamps, hook-shaped records a
     assert.equal(result.state, 'ok');
     assert.equal(result.harness, 'gemini');
     assert.equal(result.record_harness, 'gemini');
-    assert.deepEqual(result.sessions, { seen: 1, swept: 1, unchanged: 0, subagent: 0, failed: 0 });
+    assert.deepEqual(result.sessions, { seen: 1, swept: 1, unchanged: 0, subagent: 0, changed: 0, failed: 0 });
     assert.equal(result.turns.imported, 2);
     assert.equal(result.turns.skipped, 0);
 
@@ -430,7 +458,7 @@ test('sweep imports Codex turns: typed prompt and final answer only', () => {
     assert.equal(result.sessions.seen, 2);
     assert.equal(result.sessions.subagent, 1);
     assert.equal(result.turns.imported, 2);
-    assert.deepEqual(result.skipped, { no_reply: 1 });
+    assert.deepEqual(result.skipped, { no_final_reply: 1 });
 
     const recs = records(t.vaultRoot);
     assert.equal(recs.length, 2);
@@ -451,49 +479,41 @@ test('sweep imports Codex turns: typed prompt and final answer only', () => {
   }
 });
 
-test('a turn the hook already captured is not written again by the sweep', () => {
+test('a turn the hook already captured is not written again, and matching text alone suppresses nothing', () => {
   const t = setup();
   try {
-    const hook = (payload) => acceptLocalCapture(t.vaultRoot, { harness: 'codex', caller: 'builder', payload, env: {} });
+    const hook = hookFor(t.vaultRoot);
 
-    // 1. Same session and same turn id as the log.
+    // 1. Same session and same turn id as the log: one turn, one record.
     hook({ hook_event_name: 'UserPromptSubmit', session_id: 'cdx-session-hooked', turn_id: 'turn-a', prompt: 'Why is the quince queue backing up?', event_at: '2026-05-06T08:00:05Z' });
     hook({ hook_event_name: 'Stop', session_id: 'cdx-session-hooked', turn_id: 'turn-a', last_assistant_message: 'A stuck consumer holds the quince lease.' });
-    // 2. Same session, but the hook never saw a turn id.
+    // 2. Same session, but the hook never saw a turn id. Nothing ties this record to a log turn.
     hook({ hook_event_name: 'UserPromptSubmit', session_id: 'cdx-session-hooked', prompt: 'Restart the medlar consumer cleanly.', event_at: '2026-05-06T08:10:00Z' });
     hook({ hook_event_name: 'Stop', session_id: 'cdx-session-hooked', last_assistant_message: 'Restarted the medlar consumer; lease released.' });
-    // 3. The hook filed the turn under another session name, close in time.
-    hook({ hook_event_name: 'UserPromptSubmit', session_id: 'some-thread-name', prompt: 'Add a rowan alert for lease age.', event_at: '2026-05-06T08:21:00Z' });
-    hook({ hook_event_name: 'Stop', session_id: 'some-thread-name', last_assistant_message: 'Added the rowan alert at ten minutes.' });
-    const hooked = eventFiles(t.vaultRoot);
-    assert.equal(hooked.length, 3);
+    assert.equal(eventFiles(t.vaultRoot).length, 2);
 
     writeLines(codexFile(t.source), [
       codexMeta('cdx-session-hooked'),
       ...codexTurn('turn-a', '2026-05-06T08:00:05.000Z', 'Why is the quince queue backing up?', 'A stuck consumer holds the quince lease.'),
       ...codexTurn('turn-b', '2026-05-06T08:10:00.000Z', 'Restart the medlar consumer cleanly.', 'Restarted the medlar consumer; lease released.'),
-      ...codexTurn('turn-c', '2026-05-06T08:20:00.000Z', 'Add a rowan alert for lease age.', 'Added the rowan alert at ten minutes.'),
       ...codexTurn('turn-d', '2026-05-06T08:30:00.000Z', 'Document the service-tree lease rules.', 'Documented them in the runbook section.'),
     ]);
 
     const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
-    assert.equal(result.turns.imported, 1);
-    assert.equal(result.skipped.already_captured, 3);
+    assert.equal(result.skipped.already_captured, 1);
+    // The id-less hook record is a duplicate of turn-b by design: text is never an identity.
+    assert.equal(result.turns.imported, 2);
 
     const recs = records(t.vaultRoot);
     assert.equal(recs.length, 4);
-    assert.equal(recs.filter(rec => rec.metadata.source_channel === 'import').length, 1);
-    for (const needle of ['quince queue', 'medlar consumer cleanly', 'rowan alert for lease age', 'service-tree lease rules']) {
-      assert.equal(recs.filter(rec => rec.raw.includes(needle)).length, 1, `exactly one record for "${needle}"`);
-    }
-    // The imported turn takes the next free sequence number of the shared session.
-    const imported = recs.find(rec => rec.metadata.source_channel === 'import');
-    assert.match(imported.rel, /-0003\.md$/);
+    assert.equal(recs.filter(rec => rec.raw.includes('quince queue')).length, 1);
+    assert.equal(recs.filter(rec => rec.raw.includes('medlar consumer cleanly')).length, 2);
+    assert.deepEqual(recs.filter(rec => rec.metadata.source_channel === 'import').map(rec => rec.rel.slice(-7)), ['0003.md', '0004.md']);
 
     // Hook capture keeps working on the same session after a sweep.
     const later = hook({ hook_event_name: 'UserPromptSubmit', session_id: 'cdx-session-hooked', turn_id: 'turn-e', prompt: 'Close out the whitebeam ticket.', event_at: '2026-05-06T09:00:00Z' });
     assert.equal(later.state, 'staged');
-    assert.match(later.path, /-0004\.md$/);
+    assert.match(later.path, /-0005\.md$/);
   } finally {
     t.done();
   }
@@ -501,7 +521,7 @@ test('a turn the hook already captured is not written again by the sweep', () =>
 
 // ================================================================ Antigravity
 
-test('sweep imports Antigravity turns, skips a RUNNING tail, then imports it on a later run', () => {
+test('sweep imports Antigravity turns, never a RUNNING tail, then imports the turn once it has a final reply', () => {
   const t = setup();
   try {
     const file = antigravityFile(t.source, 'conv-fixture-one');
@@ -524,7 +544,7 @@ test('sweep imports Antigravity turns, skips a RUNNING tail, then imports it on 
     assert.equal(first.record_harness, 't3-antigravity');
     assert.equal(first.sessions.seen, 1);
     assert.equal(first.turns.imported, 1);
-    assert.deepEqual(first.skipped, { incomplete: 1 });
+    assert.deepEqual(first.skipped, { no_final_reply: 1 });
 
     let recs = records(t.vaultRoot);
     assert.equal(recs.length, 1);
@@ -686,6 +706,562 @@ test('memory sweep CLI: help text, summary output, flag validation', () => {
       assert.notEqual(res.status, 0, bad.join(' '));
     }
     assert.equal(eventFiles(t.vaultRoot).length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+// ================================================================ Review round 1 regressions
+
+test('repeat prompts are distinct turns: matching text never suppresses an import', () => {
+  const t = setup();
+  try {
+    // Same session: the hook saw turn-a. turn-b repeats the prompt word for word.
+    hookTurn(t.vaultRoot, 'cdx-repeat', 'turn-a', AT, 'yes', ANSWER);
+    writeLines(codexFile(t.source), [
+      codexMeta('cdx-repeat'),
+      ...codexPlain('turn-a', AT, 'yes', ANSWER),
+      ...codexPlain('turn-b', '2026-05-06T08:01:00.000Z', 'yes', 'A different decision: pause the damson job instead.'),
+    ]);
+    // Another session entirely, same prompt text, minutes apart.
+    hookTurn(t.vaultRoot, 'unrelated-thread', 'turn-x', AT, 'continue', ANSWER);
+    writeLines(codexFile(t.source, 'rollout-fixture-two.jsonl'), [
+      codexMeta('cdx-repeat-other'),
+      ...codexPlain('turn-y', '2026-05-06T08:02:00.000Z', 'continue', 'A different decision in a different session.'),
+    ]);
+
+    const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(result.turns.imported, 2);
+    assert.deepEqual(result.skipped, { already_captured: 1 });
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 4);
+    assert.equal(recs.filter(rec => rec.raw.includes('pause the damson job')).length, 1);
+    assert.equal(recs.filter(rec => rec.raw.includes('different session')).length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test('a late hook for a turn the sweep imported writes no second record and rewrites nothing', () => {
+  const t = setup();
+  try {
+    writeLines(codexFile(t.source), [codexMeta('cdx-late'), ...codexPlain('turn-a', AT, ASK, ANSWER)]);
+    assert.equal(sweep(t.vaultRoot, { harness: 'codex', source: t.source }).turns.imported, 1);
+    const [imported] = records(t.vaultRoot);
+
+    // A Stop that names no turn cannot be tied to the import: it gets a record of its own.
+    const bare = hookFor(t.vaultRoot)({ hook_event_name: 'Stop', session_id: 'cdx-bare', last_assistant_message: ANSWER });
+    assert.equal(bare.state, 'committed');
+    fs.unlinkSync(path.join(t.vaultRoot, bare.path));
+
+    // The SAME turn, submitted by the hook after the sweep.
+    const [staged, stopped] = hookTurn(t.vaultRoot, 'cdx-late', 'turn-a', AT, ASK, ANSWER);
+    assert.equal(staged.state, 'already_imported');
+    assert.equal(stopped.state, 'already_imported');
+    assert.equal(stopped.path, imported.rel);
+    let recs = records(t.vaultRoot);
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].raw, imported.raw);
+    assert.equal(recs[0].metadata.source_channel, 'import');
+
+    // The same turn again, from a hook that names the session differently.
+    const [aliasStaged, aliasStopped] = hookTurn(t.vaultRoot, 'thread-alias', 'turn-a', AT, ASK, ANSWER);
+    assert.equal(aliasStaged.state, 'already_imported');
+    assert.equal(aliasStopped.state, 'already_imported');
+    assert.equal(records(t.vaultRoot).length, 1);
+
+    // A turn id that merely repeats in another session, with other text, is another turn.
+    const [otherStaged, otherStopped] = hookTurn(t.vaultRoot, 'thread-other', 'turn-a', AT, 'Rename the bullace exporter flag.', 'The decision: it is now called bullace_export.');
+    assert.equal(otherStaged.state, 'staged');
+    assert.equal(otherStopped.state, 'committed');
+
+    // A hook with another turn id, or none, cannot be tied to the import: a duplicate, by design.
+    assert.equal(hookTurn(t.vaultRoot, 'cdx-late', 'turn-renamed', AT, ASK, ANSWER)[1].state, 'committed');
+    assert.equal(hookTurn(t.vaultRoot, 'cdx-late', null, AT, ASK, ANSWER)[1].state, 'committed');
+    recs = records(t.vaultRoot);
+    assert.equal(recs.length, 4);
+    assert.equal(recs.find(rec => rec.rel === imported.rel).raw, imported.raw);
+    assert.equal(recs.filter(rec => rec.metadata.source_channel === 'import').length, 1);
+
+    // Nothing above is owed to the sweep, and nothing is imported twice.
+    const again = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(again.turns.imported, 0);
+    assert.equal(records(t.vaultRoot).length, 4);
+  } finally {
+    t.done();
+  }
+});
+
+test('a staged hook record is not a finished turn: the sweep neither imports it nor settles past it', () => {
+  const t = setup();
+  try {
+    const hook = hookFor(t.vaultRoot);
+    hook({ hook_event_name: 'UserPromptSubmit', session_id: 'cdx-flight', turn_id: 'turn-a', prompt: ASK, event_at: AT });
+    writeLines(codexFile(t.source), [codexMeta('cdx-flight'), ...codexPlain('turn-a', AT, ASK, ANSWER)]);
+
+    const first = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(first.turns.imported, 0);
+    assert.deepEqual(first.skipped, { hook_in_flight: 1 });
+    const second = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(second.sessions.unchanged, 0);
+    assert.deepEqual(second.skipped, { hook_in_flight: 1 });
+    assert.equal(records(t.vaultRoot)[0].metadata.status, 'in_flight');
+
+    // The hook finishes its own turn. The sweep then has nothing to add and can settle.
+    assert.equal(hook({ hook_event_name: 'Stop', session_id: 'cdx-flight', turn_id: 'turn-a', last_assistant_message: ANSWER }).state, 'committed');
+    const third = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.deepEqual(third.skipped, { already_captured: 1 });
+    assert.equal(sweep(t.vaultRoot, { harness: 'codex', source: t.source }).sessions.unchanged, 1);
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].metadata.source_channel, 'hook_turn');
+  } finally {
+    t.done();
+  }
+});
+
+test('the same turn is found across sessions and across month directories', () => {
+  const t = setup();
+  try {
+    // The hook files the turn in May under a thread name. The log dates it in April.
+    hookTurn(t.vaultRoot, 'thread-name', 'turn-a', '2026-05-01T00:00:02Z', ASK, ANSWER);
+    writeLines(codexFile(t.source), [codexMeta('cdx-months'), ...codexPlain('turn-a', '2026-04-30T23:59:59.000Z', ASK, ANSWER)]);
+
+    const dry = sweep(t.vaultRoot, { harness: 'codex', source: t.source, dryRun: true });
+    assert.equal(dry.turns.would_import, 0);
+    assert.deepEqual(dry.skipped, { already_captured: 1 });
+
+    const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(result.turns.imported, 0);
+    assert.deepEqual(result.skipped, { already_captured: 1 });
+    const files = eventFiles(t.vaultRoot);
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^sources\/events\/2026\/05\//);
+    assert.equal(sweep(t.vaultRoot, { harness: 'codex', source: t.source }).sessions.unchanged, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test('hook and sweep serialize on one lock: a hook racing the publish cannot write a second record', () => {
+  const t = setup();
+  try {
+    writeLines(codexFile(t.source), [codexMeta('cdx-race'), ...codexPlain('turn-a', AT, ASK, ANSWER)]);
+    const link = fs.linkSync;
+    let refused = null;
+    fs.linkSync = (from, to) => {
+      if (refused === null && String(to).includes('/sources/events/')) {
+        refused = false;
+        // A hook for the same turn, under another session name, arrives while the sweep publishes.
+        try {
+          hookTurn(t.vaultRoot, 'thread-alias', 'turn-a', AT, ASK, ANSWER);
+        } catch (error) {
+          refused = error instanceof VaultError && /capture turn identity lock timed out/.test(error.message);
+        }
+      }
+      return link(from, to);
+    };
+    let result;
+    try {
+      result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    } finally {
+      fs.linkSync = link;
+    }
+    assert.equal(refused, true, 'the hook must wait for the lock the sweep holds');
+    assert.equal(result.turns.imported, 1);
+
+    // Once the sweep lets go, the waiting hook finds the turn already there.
+    assert.deepEqual(hookTurn(t.vaultRoot, 'thread-alias', 'turn-a', AT, ASK, ANSWER).map(r => r.state), ['already_imported', 'already_imported']);
+    assert.equal(eventFiles(t.vaultRoot).length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test('an interrupted turn has no final reply: narration and RUNNING steps are never imported', () => {
+  const t = setup();
+  try {
+    const gem = path.join(t.source, 'gem');
+    const cdx = path.join(t.source, 'cdx');
+    const ag = path.join(t.source, 'ag');
+    const next = 'Describe the second mirabelle policy.';
+
+    // Gemini: the model narrated beside a tool call, then the person typed again.
+    writeLines(geminiFile(gem), [
+      geminiHeader('gem-interrupted'),
+      { id: 'u1', timestamp: AT, type: 'user', content: [{ text: ASK }] },
+      { id: 'a1', timestamp: AT, type: 'gemini', content: NARRATION, toolCalls: [{ name: 'run_shell' }] },
+      { id: 'u2', timestamp: AT, type: 'user', content: [{ text: next }] },
+      { id: 'a2', timestamp: AT, type: 'gemini', content: ANSWER },
+    ]);
+    const g = sweep(t.vaultRoot, { harness: 'gemini', source: gem });
+    assert.equal(g.turns.imported, 1);
+    assert.deepEqual(g.skipped, { no_final_reply: 1 });
+
+    // Codex: the completion event only repeats a commentary message.
+    writeLines(codexFile(cdx), [
+      codexMeta('cdx-commentary'),
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-a' } },
+      { timestamp: AT, type: 'event_msg', payload: { type: 'user_message', message: ASK } },
+      { timestamp: AT, type: 'response_item', payload: { type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: NARRATION }] } },
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-a', last_agent_message: NARRATION } },
+    ]);
+    const c = sweep(t.vaultRoot, { harness: 'codex', source: cdx });
+    assert.equal(c.turns.imported, 0);
+    assert.deepEqual(c.skipped, { no_final_reply: 1 });
+
+    // Antigravity: narration with a tool call, an error, then a new prompt.
+    writeLines(antigravityFile(ag, 'conv-interrupted'), [
+      agInput(1, AT, ASK),
+      { step_index: 2, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: AT, content: NARRATION, tool_calls: [{ name: 'view_file' }] },
+      { step_index: 3, type: 'ERROR_MESSAGE', status: 'DONE', created_at: AT, content: 'FIXTURE-SYSTEM-BODY' },
+      agInput(4, AT, next),
+      { step_index: 5, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: AT, content: ANSWER },
+    ]);
+    // Antigravity: a reply still marked RUNNING, in a log nobody has touched for a day.
+    const stale = antigravityFile(ag, 'conv-stale');
+    writeLines(stale, [
+      agInput(1, AT, ASK),
+      { step_index: 2, type: 'PLANNER_RESPONSE', status: 'RUNNING', created_at: AT, content: NARRATION },
+    ]);
+    fs.utimesSync(stale, new Date(AT), new Date(AT));
+    const a = sweepSessions(t.vaultRoot, { harness: 'antigravity', source: ag, env: {}, quietMs: 0, now: Date.parse(AT) + 25 * 60 * 60 * 1000 });
+    assert.equal(a.turns.imported, 1);
+    assert.deepEqual(a.skipped, { no_final_reply: 2 });
+
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 2);
+    for (const rec of recs) {
+      assert.ok(rec.raw.includes(next) && rec.raw.includes(ANSWER));
+      assert.ok(!rec.raw.includes(NARRATION) && !rec.raw.includes(ASK));
+    }
+  } finally {
+    t.done();
+  }
+});
+
+test('bytes that arrive while a log is being read are never published, and the corrected reply is', () => {
+  const t = setup();
+  try {
+    const file = geminiFile(t.source);
+    writeLines(file, [geminiHeader('gem-appending'), { id: 'u1', timestamp: AT, type: 'user', content: [{ text: ASK }] }]);
+    const old = new Date(AT);
+    fs.utimesSync(file, old, old);
+    const inode = fs.statSync(file).ino;
+    const read = fs.readSync;
+    let injected = false;
+    fs.readSync = (fd, ...args) => {
+      if (!injected && fs.fstatSync(fd).ino === inode) {
+        injected = true;
+        appendLines(file, [{ id: 'a1', timestamp: AT, type: 'gemini', content: NARRATION }]);
+      }
+      return read(fd, ...args);
+    };
+    let first;
+    try {
+      first = sweepSessions(t.vaultRoot, { harness: 'gemini', source: t.source, env: {}, quietMs: 60_000 });
+    } finally {
+      fs.readSync = read;
+    }
+    assert.equal(injected, true);
+    assert.equal(first.turns.imported, 0);
+    assert.equal(first.sessions.changed, 1);
+    assert.equal(eventFiles(t.vaultRoot).length, 0);
+
+    // The writer replaces the interim text under the same message id, then goes quiet.
+    appendLines(file, [{ id: 'a1', timestamp: AT, type: 'gemini', content: ANSWER }]);
+    fs.utimesSync(file, old, old);
+    const second = sweepSessions(t.vaultRoot, { harness: 'gemini', source: t.source, env: {}, quietMs: 60_000 });
+    assert.equal(second.turns.imported, 1);
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 1);
+    assert.ok(recs[0].raw.includes(ANSWER) && !recs[0].raw.includes(NARRATION));
+  } finally {
+    t.done();
+  }
+});
+
+test('the credential screen runs on the full text, before any truncation', () => {
+  const t = setup();
+  try {
+    // Shaped like a cloud access key id, placed just past the capture limit. Not a real key.
+    const fake = 'AKIA' + 'Z'.repeat(16);
+    const long = `${'x'.repeat(59_989)} ${fake}`;
+    writeLines(codexFile(t.source), [
+      codexMeta('cdx-credentials'),
+      ...codexPlain('turn-a', AT, ASK, long),
+      ...codexPlain('turn-b', AT, long, ANSWER),
+      ...codexPlain('turn-c', AT, ASK, 'password = fixture-only-not-real'),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(result.turns.imported, 0);
+    assert.deepEqual(result.skipped, { possible_credential: 3 });
+    assert.equal(eventFiles(t.vaultRoot).length, 0);
+  } finally {
+    t.done();
+  }
+});
+
+test('only typed user text and typed answer text are imported: injected items and non-text parts are dropped', () => {
+  const t = setup();
+  try {
+    const cdx = path.join(t.source, 'cdx');
+    const ag = path.join(t.source, 'ag');
+    writeLines(codexFile(cdx), [
+      codexMeta('cdx-injection'),
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-a' } },
+      // A user item with no label is an instruction the harness injected.
+      { timestamp: AT, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'FIXTURE-AGENTS-INSTRUCTIONS' }] } },
+      { timestamp: AT, type: 'event_msg', payload: { type: 'user_message', message: ASK } },
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-a', last_agent_message: ANSWER } },
+      // A turn that holds nothing but an injected item has no prompt at all.
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-b' } },
+      { timestamp: AT, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'FIXTURE-AGENTS-INSTRUCTIONS' }] } },
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-b', last_agent_message: ANSWER } },
+    ]);
+    const c = sweep(t.vaultRoot, { harness: 'codex', source: cdx });
+    assert.equal(c.turns.imported, 1);
+    assert.deepEqual(c.skipped, { injected_preamble: 1 });
+
+    writeLines(antigravityFile(ag, 'conv-parts'), [
+      agInput(1, AT, ASK),
+      {
+        step_index: 2, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: AT,
+        content: [{ type: 'thinking', text: 'FIXTURE-THOUGHT' }, { type: 'tool_result', text: 'FIXTURE-TOOL-RESULT' }, { type: 'text', text: ANSWER }],
+      },
+    ]);
+    assert.equal(sweep(t.vaultRoot, { harness: 'antigravity', source: ag }).turns.imported, 1);
+
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 2);
+    for (const rec of recs) {
+      assert.match(rec.raw, /## User\n\nDescribe the greengage retry policy\.\n\n## Assistant \(builder\)\n\nThe final decision is to retry the greengage job twice\.\n/);
+      assert.doesNotMatch(rec.raw, NEVER_WRITTEN);
+    }
+  } finally {
+    t.done();
+  }
+});
+
+test('a settled cursor is honored only while its records exist; a collided publish stays retryable', () => {
+  const t = setup();
+  try {
+    writeLines(codexFile(t.source), [codexMeta('cdx-lost'), ...codexPlain('turn-a', AT, ASK, ANSWER)]);
+    const run = () => sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+
+    // Something takes the record name between the existence check and the publish.
+    const link = fs.linkSync;
+    fs.linkSync = (from, to) => {
+      if (String(to).includes('/sources/events/')) fs.writeFileSync(to, 'synthetic occupant', { flag: 'wx' });
+      return link(from, to);
+    };
+    let collided;
+    try {
+      collided = run();
+    } finally {
+      fs.linkSync = link;
+    }
+    assert.equal(collided.turns.imported, 0);
+    assert.deepEqual(collided.skipped, { publish_collision: 1 });
+    const occupant = eventFiles(t.vaultRoot)[0];
+    assert.equal(fs.readFileSync(path.join(t.vaultRoot, occupant), 'utf8'), 'synthetic occupant');
+
+    const retried = run();
+    assert.equal(retried.sessions.unchanged, 0);
+    assert.equal(retried.turns.imported, 1);
+    fs.unlinkSync(path.join(t.vaultRoot, occupant));
+    assert.equal(run().sessions.unchanged, 1);
+
+    // The record disappears. The log has not changed, but the cursor no longer stands for anything.
+    const [record] = eventFiles(t.vaultRoot);
+    fs.unlinkSync(path.join(t.vaultRoot, record));
+    const restored = run();
+    assert.equal(restored.sessions.unchanged, 0);
+    assert.equal(restored.turns.imported, 1);
+    assert.equal(records(t.vaultRoot).length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test('a crash before the cursor is written loses nothing and duplicates nothing', () => {
+  const t = setup();
+  try {
+    writeLines(codexFile(t.source), [codexMeta('cdx-crash'), ...codexPlain('turn-a', AT, ASK, ANSWER)]);
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (String(to).includes('/sweep-state/') && String(to).endsWith('.json')) throw new Error('injected crash');
+      return rename(from, to);
+    };
+    let first;
+    try {
+      first = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    } finally {
+      fs.renameSync = rename;
+    }
+    assert.equal(first.state, 'partial');
+    assert.equal(eventFiles(t.vaultRoot).length, 1);
+
+    const second = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.deepEqual(second.skipped, { already_imported: 1 });
+    assert.equal(eventFiles(t.vaultRoot).length, 1);
+    // The identity the crash left unwritten is repaired, so a late hook still finds the import.
+    assert.equal(hookTurn(t.vaultRoot, 'thread-alias', 'turn-a', AT, ASK, ANSWER)[1].state, 'already_imported');
+    assert.equal(eventFiles(t.vaultRoot).length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test('one bad timestamp skips one turn, and a Codex turn is dated by its prompt', () => {
+  const t = setup();
+  try {
+    writeLines(codexFile(t.source), [
+      codexMeta('cdx-dates'),
+      // Parses as a number, but no calendar holds it.
+      ...codexPlain('turn-a', 9_000_000_000_000_000, ASK, ANSWER),
+      ...codexPlain('turn-b', 'not a date', ASK, ANSWER),
+      // The turn opens a moment before midnight; the prompt is typed after it.
+      { timestamp: '2026-04-30T23:59:59.000Z', type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-c' } },
+      { timestamp: '2026-05-01T00:00:01.000Z', type: 'event_msg', payload: { type: 'user_message', message: ASK } },
+      { timestamp: '2026-05-01T00:00:09.000Z', type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-c', last_agent_message: ANSWER } },
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(result.state, 'ok');
+    assert.equal(result.sessions.failed, 0);
+    assert.equal(result.turns.imported, 1);
+    assert.deepEqual(result.skipped, { bad_timestamp: 2 });
+    const recs = records(t.vaultRoot);
+    assert.match(recs[0].rel, /^sources\/events\/2026\/05\//);
+    assert.equal(recs[0].metadata.event_at, '2026-05-01T00:00:01.000Z');
+  } finally {
+    t.done();
+  }
+});
+
+test('the gemini record harness does not widen signed capture', () => {
+  const t = setup();
+  try {
+    const { generateKeyPairSync, sign } = require('node:crypto');
+    const keys = generateKeyPairSync('ed25519');
+    const publicKey = keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const principal = 'fixture-hook';
+    const input = { schema: 1, harness: 'gemini', session: 'fixture-session', event: 'fixture-event', origin: 'assistant_final', event_at: AT, text: ANSWER };
+    const signed = JSON.stringify(['00system capture v2', principal, input.harness, input.session, input.event, input.origin, input.event_at, null, hash(input.text)]);
+    const signature = sign(null, Buffer.from(signed), keys.privateKey).toString('base64');
+    const policyFile = path.join(t.vaultRoot, 'crew', 'registrations.json');
+    const policy = JSON.parse(fs.readFileSync(policyFile, 'utf8'));
+    policy.callers.push({
+      name: principal, synth: 'builder', scopes: ['sources'], hook: { harness: 'gemini', public_key: publicKey },
+      writer: { state: 'active', channel: 'hook', author: { id: 'builder', role: 'assistant' }, authority: 'assistant_report' },
+    });
+    fs.writeFileSync(policyFile, JSON.stringify(policy));
+    assert.throws(
+      () => acceptSignedHook(t.vaultRoot, principal, { principal, payload: Buffer.from(JSON.stringify(input)).toString('base64'), signature }),
+      /Invalid local caller registrations/,
+    );
+    assert.equal(eventFiles(t.vaultRoot).length, 0);
+  } finally {
+    t.done();
+  }
+});
+
+test('a line over the cap is dropped wherever its newline falls', () => {
+  const t = setup();
+  try {
+    const file = path.join(t.source, 'lines.jsonl');
+    const big = JSON.stringify({ data: 'x'.repeat(16 * 1024 * 1024) });
+    fs.writeFileSync(file, `${big}\n${JSON.stringify({ kept: 1 })}\n${big}`);
+    const seen = [];
+    const stats = readJsonLines(file, obj => seen.push(obj));
+    assert.deepEqual(seen, [{ kept: 1 }]);
+    assert.equal(stats.oversized, 2);
+    assert.equal(stats.partialTail, true);
+  } finally {
+    t.done();
+  }
+});
+
+test('a dry run of a 100 MB log fits in a 48 MiB heap', () => {
+  const t = setup();
+  try {
+    const file = geminiFile(t.source);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const pad = 'q'.repeat(59_000);
+    const fd = fs.openSync(file, 'w');
+    try {
+      fs.writeSync(fd, JSON.stringify(geminiHeader('gem-large')) + '\n');
+      for (let i = 0; i < 900; i++) {
+        fs.writeSync(fd, JSON.stringify({ id: `u${i}`, timestamp: AT, type: 'user', content: [{ text: pad }] }) + '\n');
+        fs.writeSync(fd, JSON.stringify({ id: `a${i}`, timestamp: AT, type: 'gemini', content: pad }) + '\n');
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.utimesSync(file, new Date(AT), new Date(AT));
+    assert.ok(fs.statSync(file).size > 100 * 1024 * 1024);
+
+    const dry = spawnSync(process.execPath, [
+      '--no-warnings=ExperimentalWarning', '--max-old-space-size=48', INDEX_JS,
+      'memory', 'sweep', '--root', t.vaultRoot, '--harness', 'gemini', '--source', t.source, '--dry-run',
+    ], { encoding: 'utf8', env: { ...process.env, ZEROSYSTEM_WORKER: '', ZEROSYSTEM_CAPTURE_DISABLE: '', ZEROSYSTEM_CONFIG: path.join(t.base, 'config.json') } });
+    assert.equal(dry.status, 0, dry.stderr.slice(0, 400));
+    assert.equal(JSON.parse(dry.stdout).turns.would_import, 900);
+  } finally {
+    t.done();
+  }
+});
+
+test('a rewind after an import keeps the imported record and imports what follows', () => {
+  const t = setup();
+  try {
+    const file = geminiFile(t.source);
+    writeLines(file, [
+      geminiHeader('gem-rewound'),
+      ...geminiTurn(1, '2026-03-04T10:00:00.000Z', 'Explain the sloe retention window.', 'Thirty days, then the sloe rows are archived.'),
+      ...geminiTurn(2, '2026-03-04T10:10:00.000Z', 'Shorten the sloe window to a week.', 'Shortened the sloe window to seven days.'),
+    ]);
+    assert.equal(sweep(t.vaultRoot, { harness: 'gemini', source: t.source }).turns.imported, 2);
+    const before = records(t.vaultRoot);
+
+    appendLines(file, [
+      { $rewindTo: 'u2' },
+      ...geminiTurn(3, '2026-03-04T10:20:00.000Z', 'Leave the sloe window alone after all.', 'Left the sloe window at thirty days.'),
+    ]);
+    const after = sweep(t.vaultRoot, { harness: 'gemini', source: t.source });
+    assert.equal(after.turns.imported, 1);
+    assert.deepEqual(after.skipped, { already_imported: 1 });
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 3);
+    // The vault is a record of what happened: the rewound turn was imported and stays as written.
+    for (const rec of before) assert.equal(recs.find(r => r.rel === rec.rel).raw, rec.raw);
+    assert.match(recs[2].raw, /Left the sloe window at thirty days\./);
+  } finally {
+    t.done();
+  }
+});
+
+test('a dry run counts what a real run writes when a turn appears in more than one log', () => {
+  const t = setup();
+  try {
+    const turns = [
+      ...codexPlain('turn-a', AT, ASK, ANSWER),
+      ...codexPlain('turn-b', '2026-05-06T08:05:00.000Z', 'Describe the medlar backoff policy.', 'The decision is a doubling medlar backoff.'),
+    ];
+    writeLines(codexFile(t.source), [codexMeta('cdx-original'), ...turns]);
+    // A resumed copy of the same session, and a fork that carries the same turns under a new id.
+    writeLines(codexFile(t.source, 'rollout-fixture-resumed.jsonl'), [codexMeta('cdx-original'), ...turns]);
+    writeLines(codexFile(t.source, 'rollout-fixture-fork.jsonl'), [
+      codexMeta('cdx-fork'), ...turns,
+      ...codexPlain('turn-c', '2026-05-06T08:10:00.000Z', 'Describe the rowan alert policy.', 'The decision is a ten minute rowan alert.'),
+    ]);
+
+    const dry = sweep(t.vaultRoot, { harness: 'codex', source: t.source, dryRun: true });
+    const real = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(real.turns.imported, 3);
+    assert.equal(dry.turns.would_import, real.turns.imported);
+    assert.deepEqual(dry.skipped, real.skipped);
+    assert.equal(eventFiles(t.vaultRoot).length, 3);
   } finally {
     t.done();
   }
