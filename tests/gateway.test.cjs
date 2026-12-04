@@ -21,7 +21,7 @@ const { once } = require('node:events');
 const { seedProbeVault, SYNTHETIC_MARKER_RELATIVE } = require('../lib/gateway/probe-vault');
 const { createGatewayServer } = require('../lib/gateway/server');
 const { revokeInState, revokeVaultCaller, atomicWriteJson } = require('../lib/gateway/revocation');
-const { buildSandboxArgs, spawnSandboxedGateway, CLEAN_SANDBOX_ENV } = require('../lib/gateway/sandbox');
+const { buildSandboxArgs, gatewayPaths, spawnSandboxedGateway, CLEAN_SANDBOX_ENV } = require('../lib/gateway/sandbox');
 const {
   createCloudflareClient,
   deployProbeResources,
@@ -1160,6 +1160,30 @@ test('register creates an atomic, read-only caller, including identity pins on s
   assert.deepEqual(fs.readFileSync(registrationsFile), registered);
 });
 
+test('gateway accepts 0775 state ancestors under umask 0002 and rejects a writable index', t => {
+  const { top, vaultRoot } = makeTempWorkspace(t);
+  const localState = path.join(top, '.local/state');
+  const stateDir = path.join(localState, 'gateway');
+  initialize(vaultRoot, { saveConfig: false });
+
+  const previousUmask = process.umask(0o002);
+  try {
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o777 });
+    for (const dir of [path.dirname(localState), localState, stateDir]) {
+      assert.equal(fs.statSync(dir).mode & 0o777, 0o775);
+    }
+    const { indexDir } = gatewayPaths(vaultRoot, stateDir, true);
+    assert.equal(indexDir, path.join(stateDir, 'index'));
+    assert.equal(fs.statSync(indexDir).mode & 0o777, 0o700);
+    for (const mode of [0o770, 0o702]) {
+      fs.chmodSync(indexDir, mode);
+      assert.throws(() => gatewayPaths(vaultRoot, stateDir, true), /mode 0700|unsafe ancestor|world-writable/i);
+    }
+  } finally {
+    process.umask(previousUmask);
+  }
+});
+
 test('live CLI uses bwrap; authenticated searches reconcile with no vault writes during capture', {
   skip: !hasBwrap,
   timeout: 20_000,
@@ -1316,4 +1340,42 @@ test('install-units dry run matches fixture output and only passes a tunnel toke
   assert.match(gateway, /"gateway" "run-sandboxed" "--live"/);
   assert.ok(tunnel.includes(`"--token-file" "${tokenPath.replace('%', '%%')}"`));
   assert.equal(gatewayCommand(...args).status, 0);
+});
+
+test('install-units rejects relative mounts and token paths that resolve inside a mount', t => {
+  const { top, vaultRoot, stateDir } = makeTempWorkspace(t);
+  const unitDir = path.join(top, 'units');
+  const token = path.join(top, 'outside-token');
+  fs.writeFileSync(token, 'fixture-token');
+  const install = (root, state, tokenFile) => gatewayCommand(
+    'install-units', '--live', '--root', root, '--state', state,
+    '--port', '48271', '--public-host', 'memory.example.com', '--access-team', 'example.cloudflareaccess.com',
+    '--access-aud', 'test-aud-123', '--allow', 'owner@example.com=remote-reader',
+    '--token-file', tokenFile, '--unit-dir', unitDir,
+  );
+
+  const relativeRoot = install('./vault', stateDir, token);
+  assert.equal(relativeRoot.status, 1);
+  assert.match(relativeRoot.stderr, /absolute path for --root/);
+  const relativeState = install(vaultRoot, './state', token);
+  assert.equal(relativeState.status, 1);
+  assert.match(relativeState.stderr, /absolute path for --state/);
+
+  for (const dir of [vaultRoot, stateDir]) {
+    fs.mkdirSync(dir, { mode: 0o700 });
+    const insideToken = path.join(dir, 'token');
+    fs.writeFileSync(insideToken, 'fixture-token');
+    const fileAlias = path.join(top, 'alias-file');
+    const dirAlias = path.join(top, 'alias-dir');
+    fs.symlinkSync(insideToken, fileAlias);
+    fs.symlinkSync(dir, dirAlias);
+    for (const alias of [fileAlias, path.join(dirAlias, 'token'), path.join(dirAlias, 'future/token')]) {
+      const result = install(vaultRoot, stateDir, alias);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /outside the vault and gateway state directory/);
+    }
+    fs.unlinkSync(fileAlias);
+    fs.unlinkSync(dirAlias);
+  }
+  assert.equal(fs.existsSync(unitDir), false);
 });
