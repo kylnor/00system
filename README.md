@@ -45,7 +45,8 @@ This creates your local Markdown vault (default `~/.00system/memory`), writes `.
 00system memory recent
 00system memory health
 
-# Or import turns from the session logs a harness already keeps (no hook needed)
+# Or import turns from the session logs a harness already keeps (no hook needed).
+# A sweep only adds records and is safe to rerun; a turn a hook left unfinished can end up saved twice.
 00system memory sweep --harness gemini --dry-run
 00system memory sweep --harness gemini
 
