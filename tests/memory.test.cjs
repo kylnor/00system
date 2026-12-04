@@ -1318,6 +1318,32 @@ test('reconciliation preserves moved historical records, detects fast in-place e
   }
 });
 
+test('strict mode undated recall_log ignores unrelated unsafe or unreadable month shards', () => {
+  const strictTmpRoot = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
+  const base = fs.mkdtempSync(path.join(strictTmpRoot, '00system-strict-shards-'));
+  fs.chmodSync(base, 0o700);
+  const vaultRoot = path.join(base, 'strict-memory');
+  const locked = path.join(vaultRoot, 'sources/events/2019/04');
+  try {
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', mode: 'strict', saveConfig: false });
+    pinIdentities(vaultRoot, { clear: false });
+    const vault = createVault(vaultRoot, 'builder');
+    const groupWritable = path.join(vaultRoot, 'sources/events/2019/03');
+    fs.mkdirSync(groupWritable, { recursive: true });
+    fs.chmodSync(groupWritable, 0o770);
+    fs.mkdirSync(locked, { recursive: true });
+    fs.chmodSync(locked, 0o000);
+    const note = { key: 'strict-undated', kind: 'note', title: 'Strict undated', body: 'Undated strict capture.' };
+    const first = vault.log(note);
+    assert.equal(first.state, 'committed');
+    assert.equal(vault.log(note).state, 'already_committed');
+    assert.equal(fs.existsSync(path.join(vaultRoot, '.00system/event-capture.lock')), true, 'undated capture takes the event lock');
+  } finally {
+    if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('strict mode requires shared pin, filters unattested orient records, and rejects keyless hook promotion evidence', () => {
   const strictTmpRoot = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
   const base = fs.mkdtempSync(path.join(strictTmpRoot, '00system-strict-'));
