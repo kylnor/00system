@@ -40,6 +40,7 @@ Every `00system memory` subcommand resolves the vault root in order:
 | `00system memory disconnect <codex\|claude\|antigravity>` | Surgically remove only 00system MCP & hook entries |
 | `00system memory stdio --caller <name>` | Run MCP stdio server (`orient`, `recall_search`, `recall_read`, `recall_log`) |
 | `00system memory capture --harness <codex\|claude\|t3> [--caller <name>]` | Paired-turn local capture hook (reads JSON on stdin; file writes with dedicated SQLite locks) |
+| `00system memory sweep --harness <gemini\|codex\|antigravity> [--caller <name>] [--source <dir>] [--since <ISO date>] [--dry-run]` | Import finished turns from the session logs a harness already writes to disk (read-only on the logs; safe to rerun) |
 | `00system memory approve <draft-id-or-file> [--kind decision] [--rationale "..."] --yes` | Record local CLI approval of a reviewed draft with append-only revision history |
 | `00system memory recent [--limit 10] [--harness <name>]` | Inspect recent captured turns immediately |
 | `00system memory health` / `reindex` | Verify vault structure, quarantine, and FTS5 index |
@@ -50,6 +51,7 @@ Every `00system memory` subcommand resolves the vault root in order:
 
 - New connections install no capture hooks by default. `--capture` enables them for Codex and Claude Code. Antigravity connection configures MCP only. Reconnecting without `--capture` leaves existing hooks untouched. Disconnect and reconnect to remove previously installed hooks while keeping MCP access.
 - Capture saves prompts and assistant replies as readable local files. Connected models can receive those files through Memory recall. You can set `ZEROSYSTEM_CAPTURE_DISABLE=1` in the harness environment to pause capture, or `ZEROSYSTEM_WORKER=1` to skip worker sessions. Credential filtering recognizes a limited set of patterns.
+- `memory sweep` needs no hook. It reads the session logs a harness already keeps on disk (Gemini CLI, Codex, Antigravity) and saves each finished turn, one prompt plus the final reply, as the same kind of record capture writes, filed under the month the turn happened and marked `source_channel: import`. Tool calls, tool output and model reasoning are never saved. A turn the capture hook already saved is skipped, a second sweep writes nothing, and a turn still in progress or a half-written line is left for the next run. Sub-agent sessions, injected preambles and anything matching the credential filter are skipped, the same as capture. `--dry-run` prints the counts without writing, `--since` ignores older turns, and `--source` reads a log directory other than the default. Sweep state lives in `.00system/sweep-state/` and can be deleted; the records on disk are what prevent duplicates.
 - Backups are readable copies of vault files, including captured conversations. The manifest checks integrity. Choose a trusted destination and use a new directory for each snapshot.
 - Local approval uses the vault's OS account as its trust boundary. Read the candidate and pass `--yes` to record approval. Any process with equivalent filesystem or shell access can use the local path. Strict mode requires a signed approval path. The optional `ZEROSYSTEM_CONFIG` variable overrides the config file location.
 
@@ -63,5 +65,5 @@ Every `00system memory` subcommand resolves the vault root in order:
 ## Provenance and concurrency
 
 - Provenance is split into `source_channel` (`hook_turn`, `mcp_recall_log`, `cli_manual`, `import`), `trust_tier` (`unattested_local`, `owner_cli`, `ed25519_attested`), and optional `attestation`. `recall_log` sets attribution at the MCP boundary.
-- `capture`, `recall_log`, and `approve` write canonical files outside the search index. Capture uses dedicated SQLite lock files to coordinate concurrent writers.
+- `capture`, `sweep`, `recall_log`, and `approve` write canonical files outside the search index. Capture uses dedicated SQLite lock files to coordinate concurrent writers.
 - SQLite connections enforce `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, and `BEGIN IMMEDIATE` for index reconciliation.
