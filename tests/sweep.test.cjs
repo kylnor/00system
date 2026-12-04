@@ -2348,3 +2348,115 @@ test('a T3 state database that cannot be looked at means unknown, and the sweep 
     t.done();
   }
 });
+
+test('the parts of one prompt are screened as one text: a block one part opens covers the parts after it', () => {
+  const t = setup();
+  try {
+    const event = message => ({ timestamp: AT, type: 'event_msg', payload: { type: 'user_message', message } });
+    const turn = (turnId, messages) => [
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_started', turn_id: turnId } },
+      ...messages.map(event),
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId, last_agent_message: `${ANSWER} (${turnId})` } },
+    ];
+    writeLines(codexFile(t.source), [
+      codexMeta('cdx-split-parts'),
+      // An opener in one part, with nothing to close it.
+      ...turn('turn-a', ['Describe the rollout.\n<hook_context>FIXTURE-ONE', 'FIXTURE-TWO']),
+      // The closer arrives in a third part.
+      ...turn('turn-b', ['Describe the cutover.\n<hook_context>FIXTURE-ONE', 'FIXTURE-TWO', '</hook_context>']),
+      // A closer with no opener: the parts before it were injected.
+      ...turn('turn-c', ['FIXTURE-ONE', 'FIXTURE-TWO</session_context>\nDescribe the rollback.']),
+      // Nothing typed is left at all.
+      ...turn('turn-d', ['<hook_context>FIXTURE-ONE', 'FIXTURE-TWO']),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source });
+    assert.equal(result.turns.imported, 3);
+    assert.deepEqual(result.skipped, { injected_preamble: 1 });
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 3);
+    for (const rec of recs) assert.doesNotMatch(rec.raw, /FIXTURE-ONE|FIXTURE-TWO|hook_context|session_context/);
+    for (const typed of ['Describe the rollout.', 'Describe the cutover.', 'Describe the rollback.']) {
+      assert.equal(recs.filter(rec => rec.raw.includes(typed)).length, 1);
+    }
+  } finally {
+    t.done();
+  }
+});
+
+test('nothing is taken out of a prompt after it is screened: a tag split by a NUL is still a tag', () => {
+  const t = setup();
+  try {
+    const typed = 'Summarize the fig pipeline stages.';
+    writeLines(geminiFile(t.source), [
+      geminiHeader('gem-nul-tag'),
+      ...geminiTurn(1, '2026-03-04T10:00:00.000Z', `${typed}\n<hook_\u0000context>FIXTURE-THREE`, 'Ingest, dry, press and ship.'),
+    ]);
+    const source = path.join(t.base, 'ag');
+    writeLines(antigravityFile(source, 'conv-nul'), [
+      {
+        step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-07-08T14:00:00Z',
+        content: '<ADDITIONAL_\u0000METADATA><USER_REQUEST>FIXTURE-THREE</USER_REQUEST></ADDITIONAL_\u0000METADATA>\n<USER_REQUEST>\nDescribe the rollout order for conv-nul.\n</USER_REQUEST>',
+      },
+      ...agReply(1, '2026-07-08T14:05:00Z', 'The decision is to ship to one region first.'),
+    ]);
+    assert.equal(sweep(t.vaultRoot, { harness: 'gemini', source: t.source }).turns.imported, 1);
+    assert.equal(sweep(t.vaultRoot, { harness: 'antigravity', source }).turns.imported, 1);
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 2);
+    for (const rec of recs) assert.doesNotMatch(rec.raw, /FIXTURE-THREE|hook_|METADATA/);
+    assert.ok(recs.some(rec => rec.raw.includes(typed)));
+    assert.ok(recs.some(rec => rec.raw.includes('Describe the rollout order for conv-nul.')));
+  } finally {
+    t.done();
+  }
+});
+
+test('an Antigravity request tag inside injected metadata is not what the person typed', () => {
+  const t = setup();
+  try {
+    const source = path.join(t.base, 'ag');
+    const input = (step, content) => ({ step_index: step, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: `2026-07-08T14:0${step}:00Z`, content });
+    writeLines(antigravityFile(source, 'conv-meta'), [
+      // The metadata comes first and carries a request tag of its own.
+      input(0, '<ADDITIONAL_METADATA>\n<USER_REQUEST>FIXTURE-HIDDEN-FOUR-METADATA-TEXT</USER_REQUEST>\n</ADDITIONAL_METADATA>\n<USER_REQUEST>\nDescribe the rollout order for the first region.\n</USER_REQUEST>'),
+      ...agReply(1, '2026-07-08T14:01:00Z', 'The decision is to ship to one region first.'),
+      // Only the metadata has one: nothing was typed.
+      input(4, '<ADDITIONAL_METADATA>\n<USER_REQUEST>FIXTURE-HIDDEN-FOUR-METADATA-TEXT</USER_REQUEST>\n</ADDITIONAL_METADATA>'),
+      ...agReply(5, '2026-07-08T14:05:00Z', 'The decision is to hold the second region a week.'),
+    ]);
+    const result = sweep(t.vaultRoot, { harness: 'antigravity', source });
+    assert.equal(result.turns.imported, 1);
+    assert.deepEqual(result.skipped, { injected_preamble: 1 });
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 1);
+    assert.doesNotMatch(recs[0].raw, /FIXTURE-HIDDEN|METADATA|USER_REQUEST/);
+    assert.ok(recs[0].raw.includes('Describe the rollout order for the first region.'));
+  } finally {
+    t.done();
+  }
+});
+
+test('a link to an Antigravity brain inside a T3 data directory is still inside it', { skip: process.platform === 'win32' }, () => {
+  const t = setup();
+  try {
+    const data = path.join(t.base, 'custom-data-dir');
+    const source = path.join(data, 'providers', 'antigravity');
+    const file = antigravityFile(source, 'conv-one');
+    writeLines(file, [
+      agInput(0, '2026-07-08T14:00:00Z', 'Describe the rollout order for conv-one.'),
+      ...agReply(1, '2026-07-08T14:05:00Z', 'The decision is to ship to one region first.'),
+    ]);
+    const brain = path.dirname(path.dirname(path.dirname(path.dirname(file))));
+    const origins = at => sweep(t.vaultRoot, { harness: 'antigravity', source: at, dryRun: true }).origins;
+    // No state database: nothing is known, by any road to the logs.
+    assert.deepEqual(origins(source), { unknown: 1 });
+    const links = path.join(t.base, 'links');
+    fs.mkdirSync(links);
+    for (const [name, target] of [['to-source', source], ['to-brain', brain]]) {
+      fs.symlinkSync(target, path.join(links, name), 'dir');
+      assert.deepEqual(origins(path.join(links, name)), { unknown: 1 }, name);
+    }
+  } finally {
+    t.done();
+  }
+});
