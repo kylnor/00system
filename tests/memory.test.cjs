@@ -142,6 +142,20 @@ test('recall_log rejects spoofed provenance fields, stamps mcp_recall_log/unatte
     assert.equal(retry.state, 'already_committed');
     assert.equal(retry.version, logged.version);
 
+    // Without event_at the shard follows the clock; a replay after a month
+    // rollover must find the earlier shard instead of writing a twin.
+    const undated = { key: 'note-undated', kind: 'note', title: 'Undated note', body: 'Logged without an event time.' };
+    const first = vault.log(undated);
+    assert.equal(first.state, 'committed');
+    const oldShard = 'sources/events/2020/01';
+    fs.mkdirSync(path.join(vaultRoot, oldShard), { recursive: true });
+    fs.renameSync(path.join(vaultRoot, first.path), path.join(vaultRoot, oldShard, `${first.id}.md`));
+    const replay = vault.log(undated);
+    assert.equal(replay.state, 'already_committed');
+    assert.equal(replay.path, `${oldShard}/${first.id}.md`);
+    assert.equal(fs.existsSync(path.join(vaultRoot, first.path)), false, 'replay must not write a twin in the current shard');
+    assert.throws(() => vault.log({ ...undated, body: 'Changed body under the same key.' }), /Event key conflict/);
+
     // Search finds the sharded record; read works with and without explicit version.
     const found = vault.search({ query: 'WAL locking' });
     assert.equal(found.state, 'matched');
@@ -635,9 +649,20 @@ test('MCP stdio exposes parameter descriptions, strict schemas, and field-level 
 
     const listResp = lines.find(m => m.id === 2);
     const tools = listResp.result.tools;
+    const expectedTitles = { orient: 'Orient', recall_search: 'Search memory', recall_read: 'Read memory record', recall_log: 'Log to memory' };
     assert.deepEqual(tools.map(t => t.name).sort(), ['orient', 'recall_log', 'recall_read', 'recall_search']);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} should forbid additionalProperties`);
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+        assert.equal(typeof tool.annotations?.[hint], 'boolean', `${tool.name} must declare ${hint} as a boolean`);
+      }
+      assert.deepEqual(tool.annotations, {
+        title: expectedTitles[tool.name],
+        readOnlyHint: tool.name !== 'recall_log',
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      }, `${tool.name} annotations are wrong`);
       for (const [propName, propSchema] of Object.entries(tool.inputSchema.properties || {})) {
         assert.equal(typeof propSchema.description, 'string', `${tool.name}.${propName} missing description`);
         assert.ok(propSchema.description.trim().length > 0, `${tool.name}.${propName} has empty description`);
@@ -1289,6 +1314,53 @@ test('reconciliation preserves moved historical records, detects fast in-place e
     assert.equal(orphanHealth.state, 'degraded');
     assert.ok(orphanHealth.quarantine.some(q => q.path === 'sources/events/2026/03/orphan-rev-source.md'));
   } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('strict mode undated recall_log ignores loosely permissioned shards and fails closed on unreadable ones', () => {
+  const strictTmpRoot = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
+  const base = fs.mkdtempSync(path.join(strictTmpRoot, '00system-strict-shards-'));
+  fs.chmodSync(base, 0o700);
+  const vaultRoot = path.join(base, 'strict-memory');
+  const locked = path.join(vaultRoot, 'sources/events/2019/04');
+  try {
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', mode: 'strict', saveConfig: false });
+    pinIdentities(vaultRoot, { clear: false });
+    const vault = createVault(vaultRoot, 'builder');
+    const groupWritable = path.join(vaultRoot, 'sources/events/2019/03');
+    fs.mkdirSync(groupWritable, { recursive: true });
+    fs.chmodSync(groupWritable, 0o770);
+    const note = { key: 'strict-undated', kind: 'note', title: 'Strict undated', body: 'Undated strict capture.' };
+    const first = vault.log(note);
+    assert.equal(first.state, 'committed');
+    assert.equal(fs.existsSync(path.join(vaultRoot, '.00system/event-capture.lock')), true, 'undated capture takes the event lock');
+
+    // A replay whose original sits in a shard that is now unreadable must not write a twin.
+    fs.mkdirSync(locked, { recursive: true, mode: 0o700 });
+    fs.chmodSync(path.dirname(locked), 0o700);
+    fs.renameSync(path.join(vaultRoot, first.path), path.join(locked, `${first.id}.md`));
+    fs.chmodSync(locked, 0o000);
+    assert.throws(() => vault.log(note), /cannot be ruled out/);
+    assert.equal(fs.existsSync(path.join(vaultRoot, first.path)), false, 'no twin written while a shard is unreadable');
+    // An unreadable shard elsewhere must not hide a readable original, whatever the scan order.
+    const blind = [2018, 2020, 2021].map((year) => path.join(vaultRoot, `sources/events/${year}`));
+    for (const dir of blind) {
+      fs.mkdirSync(dir, { mode: 0o700 });
+      fs.chmodSync(dir, 0o000);
+    }
+    fs.chmodSync(locked, 0o700);
+    assert.equal(vault.log(note).state, 'already_committed');
+    for (const dir of blind) fs.chmodSync(dir, 0o700);
+    const replay = vault.log(note);
+    assert.equal(replay.state, 'already_committed');
+    assert.equal(replay.path, `sources/events/2019/04/${first.id}.md`);
+  } finally {
+    for (const year of [2018, 2020, 2021]) {
+      const dir = path.join(vaultRoot, `sources/events/${year}`);
+      if (fs.existsSync(dir)) fs.chmodSync(dir, 0o700);
+    }
+    if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700);
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
