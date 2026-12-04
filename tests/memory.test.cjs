@@ -1318,7 +1318,7 @@ test('reconciliation preserves moved historical records, detects fast in-place e
   }
 });
 
-test('strict mode undated recall_log ignores unrelated unsafe or unreadable month shards', () => {
+test('strict mode undated recall_log ignores loosely permissioned shards and fails closed on unreadable ones', () => {
   const strictTmpRoot = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
   const base = fs.mkdtempSync(path.join(strictTmpRoot, '00system-strict-shards-'));
   fs.chmodSync(base, 0o700);
@@ -1331,13 +1331,22 @@ test('strict mode undated recall_log ignores unrelated unsafe or unreadable mont
     const groupWritable = path.join(vaultRoot, 'sources/events/2019/03');
     fs.mkdirSync(groupWritable, { recursive: true });
     fs.chmodSync(groupWritable, 0o770);
-    fs.mkdirSync(locked, { recursive: true });
-    fs.chmodSync(locked, 0o000);
     const note = { key: 'strict-undated', kind: 'note', title: 'Strict undated', body: 'Undated strict capture.' };
     const first = vault.log(note);
     assert.equal(first.state, 'committed');
-    assert.equal(vault.log(note).state, 'already_committed');
     assert.equal(fs.existsSync(path.join(vaultRoot, '.00system/event-capture.lock')), true, 'undated capture takes the event lock');
+
+    // A replay whose original sits in a shard that is now unreadable must not write a twin.
+    fs.mkdirSync(locked, { recursive: true, mode: 0o700 });
+    fs.chmodSync(path.dirname(locked), 0o700);
+    fs.renameSync(path.join(vaultRoot, first.path), path.join(locked, `${first.id}.md`));
+    fs.chmodSync(locked, 0o000);
+    assert.throws(() => vault.log(note), /cannot be ruled out/);
+    assert.equal(fs.existsSync(path.join(vaultRoot, first.path)), false, 'no twin written while a shard is unreadable');
+    fs.chmodSync(locked, 0o700);
+    const replay = vault.log(note);
+    assert.equal(replay.state, 'already_committed');
+    assert.equal(replay.path, `sources/events/2019/04/${first.id}.md`);
   } finally {
     if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700);
     fs.rmSync(base, { recursive: true, force: true });
