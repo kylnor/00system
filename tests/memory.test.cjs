@@ -1343,11 +1343,23 @@ test('strict mode undated recall_log ignores loosely permissioned shards and fai
     fs.chmodSync(locked, 0o000);
     assert.throws(() => vault.log(note), /cannot be ruled out/);
     assert.equal(fs.existsSync(path.join(vaultRoot, first.path)), false, 'no twin written while a shard is unreadable');
+    // An unreadable shard elsewhere must not hide a readable original, whatever the scan order.
+    const blind = [2018, 2020, 2021].map((year) => path.join(vaultRoot, `sources/events/${year}`));
+    for (const dir of blind) {
+      fs.mkdirSync(dir, { mode: 0o700 });
+      fs.chmodSync(dir, 0o000);
+    }
     fs.chmodSync(locked, 0o700);
+    assert.equal(vault.log(note).state, 'already_committed');
+    for (const dir of blind) fs.chmodSync(dir, 0o700);
     const replay = vault.log(note);
     assert.equal(replay.state, 'already_committed');
     assert.equal(replay.path, `sources/events/2019/04/${first.id}.md`);
   } finally {
+    for (const year of [2018, 2020, 2021]) {
+      const dir = path.join(vaultRoot, `sources/events/${year}`);
+      if (fs.existsSync(dir)) fs.chmodSync(dir, 0o700);
+    }
     if (fs.existsSync(locked)) fs.chmodSync(locked, 0o700);
     fs.rmSync(base, { recursive: true, force: true });
   }
