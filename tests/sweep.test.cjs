@@ -1926,7 +1926,7 @@ test('an injected block that never closes takes everything after its opener with
   try {
     assert.equal(stripInjected('Summarize the fig pipeline stages.\n<hook_context>FIXTURE-ENVIRONMENT'), 'Summarize the fig pipeline stages.');
     assert.equal(stripInjected('<hook_context>FIXTURE-ENVIRONMENT\nSummarize the fig pipeline stages.'), '');
-    assert.equal(stripInjected('Typed. <hook_context>a</hook_context> More. <environment_context>FIXTURE-ENVIRONMENT'), 'Typed.  More.');
+    assert.equal(stripInjected('Typed. <hook_context>a</hook_context> More. <environment_context>FIXTURE-ENVIRONMENT'), 'Typed.   More.');
 
     const reply = 'Ingest, dry, press and ship.';
     writeLines(geminiFile(t.source), [
@@ -2134,7 +2134,7 @@ test('mis-nested or unbalanced injected tags lose text and never keep any', () =
     assert.equal(stripInjected(`${MARKER}</session_context> ${MARKER} </hook_context> ${typed}`), typed);
     assert.equal(stripInjected(`${typed} ${MARKER}</hook_context>`), '');
     // Properly nested pairs still go on their own and leave the typed text around them.
-    assert.equal(stripInjected(`Typed. <session_context>a<hook_context>b</hook_context>c</session_context> More.`), 'Typed.  More.');
+    assert.equal(stripInjected(`Typed. <session_context>a<hook_context>b</hook_context>c</session_context> More.`), 'Typed.   More.');
 
     writeLines(geminiFile(t.source), [
       geminiHeader('gem-misnested'),
@@ -2238,6 +2238,113 @@ test('an Antigravity conversation is a person only when two reads of the T3 stat
     assert.deepEqual(run(true).origins, { person: 1, delegated: 1 });
   } finally {
     Object.assign(DatabaseSync.prototype, { close, prepare });
+    t.done();
+  }
+});
+
+test('removing a nested injected block never builds a closing tag that was not in the text', () => {
+  const t = setup();
+  try {
+    const MARKER = 'FIXTURE-MARKER';
+    const typed = 'Summarize the fig pipeline stages.';
+    // The outer closer is split around a whole inner block: taking the inner block out must not
+    // join the two halves into a closer and so end the outer block early.
+    const split = `${typed}\n<hook_context>FIXTURE-INNER </hook_<session_context>FIXTURE-NESTED</session_context>context>${MARKER}`;
+    assert.equal(stripInjected(split), typed);
+    // The same for an opener: the halves do not become one, so nothing after them is hidden.
+    assert.equal(stripInjected(`${typed} <hook_<session_context>a</session_context>context>`), `${typed} <hook_ context>`);
+
+    writeLines(geminiFile(t.source), [
+      geminiHeader('gem-split-closer'),
+      ...geminiTurn(1, '2026-03-04T10:00:00.000Z', split, 'Ingest, dry, press and ship.'),
+    ]);
+    assert.equal(sweep(t.vaultRoot, { harness: 'gemini', source: t.source }).turns.imported, 1);
+    const recs = records(t.vaultRoot);
+    assert.equal(recs.length, 1);
+    assert.doesNotMatch(recs[0].raw, /FIXTURE-MARKER|FIXTURE-INNER|FIXTURE-NESTED|session_context|hook_context/);
+  } finally {
+    t.done();
+  }
+});
+
+test('a Codex assistant row with no text is still the last word: the completion restores nothing', () => {
+  const t = setup();
+  try {
+    const row = (turnId, phase, content) => ({
+      timestamp: AT, type: 'response_item',
+      payload: { type: 'message', role: 'assistant', phase, content, internal_chat_message_metadata_passthrough: { content_item_kinds: null, turn_id: turnId } },
+    });
+    const turn = (turnId, rows) => [
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_started', turn_id: turnId } },
+      { timestamp: AT, type: 'event_msg', payload: { type: 'user_message', message: `${ASK} (${turnId})` } },
+      ...rows,
+      { timestamp: AT, type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId, last_agent_message: ANSWER } },
+    ];
+    writeLines(codexFile(t.source), [
+      codexMeta('cdx-empty-row'),
+      // Commentary that holds only a refusal part.
+      ...turn('turn-a', [row('turn-a', 'commentary', [{ type: 'refusal', refusal: 'FIXTURE-REFUSAL' }])]),
+      // Commentary whose text is whitespace.
+      ...turn('turn-b', [row('turn-b', 'commentary', [{ type: 'output_text', text: ' \n ' }])]),
+      // An answer, then an empty row after it.
+      ...turn('turn-c', [
+        row('turn-c', 'final_answer', [{ type: 'output_text', text: ANSWER }]),
+        row('turn-c', 'commentary', [{ type: 'output_text', text: '' }]),
+      ]),
+    ]);
+    for (const dryRun of [true, false]) {
+      const result = sweep(t.vaultRoot, { harness: 'codex', source: t.source, dryRun });
+      assert.equal(result.turns[dryRun ? 'would_import' : 'imported'], 0);
+      assert.deepEqual(result.skipped, { no_final_reply: 3 });
+    }
+    assert.equal(records(t.vaultRoot).length, 0);
+  } finally {
+    t.done();
+  }
+});
+
+test('a T3 state database that cannot be looked at means unknown, and the sweep goes on', () => {
+  const t = setup();
+  const { statSync } = fs;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const data = path.join(t.base, 'custom-data-dir');
+    const source = path.join(data, 'providers', 'antigravity');
+    const state = path.join(data, 'statev2.sqlite');
+    writeLines(antigravityFile(source, 'conv-one'), [
+      agInput(0, '2026-07-08T14:00:00Z', 'Describe the rollout order for conv-one.'),
+      ...agReply(1, '2026-07-08T14:05:00Z', 'The decision is to ship to one region first.'),
+    ]);
+    const db = new DatabaseSync(state);
+    db.exec('CREATE TABLE orchestration_v2_projection_subagents (child_thread_id TEXT)');
+    db.exec('CREATE TABLE orchestration_v2_projection_provider_threads (provider TEXT, thread_id TEXT, payload_json TEXT)');
+    db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)')
+      .run('antigravity', 'thread-one', JSON.stringify({ nativeThreadRef: { nativeId: 'conv-one' } }));
+    db.close();
+    const run = () => sweep(t.vaultRoot, { harness: 'antigravity', source, dryRun: true });
+    assert.deepEqual(run().origins, { person: 1 });
+
+    // Refused on every look, then only from the second read on.
+    for (const allowed of [0, 1]) {
+      let looks = 0;
+      fs.statSync = function (file, ...rest) {
+        if (String(file) === state && looks++ >= allowed * 2) {
+          throw Object.assign(new Error('EACCES: permission denied, stat'), { code: 'EACCES' });
+        }
+        return statSync.call(this, file, ...rest);
+      };
+      let result;
+      try {
+        result = run();
+      } finally {
+        fs.statSync = statSync;
+      }
+      assert.ok(looks > allowed * 2);
+      assert.deepEqual(result.origins, { unknown: 1 });
+      assert.equal(result.turns.would_import, 1);
+    }
+  } finally {
+    fs.statSync = statSync;
     t.done();
   }
 });
