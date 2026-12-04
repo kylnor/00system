@@ -45,6 +45,11 @@ This creates your local Markdown vault (default `~/.00system/memory`), writes `.
 00system memory recent
 00system memory health
 
+# Or import turns from the session logs a harness already keeps (no hook needed).
+# A sweep only adds records and is safe to rerun; a turn a hook left unfinished can end up saved twice.
+00system memory sweep --harness gemini --dry-run
+00system memory sweep --harness gemini
+
 # Remove 00system's MCP configuration and hooks
 00system memory disconnect codex
 ```
@@ -86,7 +91,7 @@ If you run AI agents that write code or open pull requests, [templates/coding.md
 
 ## Three tools, one small repo
 
-1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, append-only reviewed decisions (`approve`), and verified `backup`/`restore`.
+1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, session-log import (`sweep`), append-only reviewed decisions (`approve`), and verified `backup`/`restore`.
 2. **[`00system zero`](docs/ZERO.md)** - Built-in household manager persona (`crew/zero/{soul,voice}.md`), zero-token daily `rounds` drift checks, `doctor` diagnostics, clean-window handoff prompts, and OS scheduling.
 3. **[`00system lab`](docs/LAB.md)** - Disposable offline quarantine room that catches supply-chain RCE hooks (`.yarnrc.yml`, `.npmrc`, `package.json`, `.cargo/config.toml`, `.devcontainer`), bundled `.git/config` traps, AI-agent instruction/MCP traps (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.gemini/settings.json`, `.mcp.json`), and invisible Unicode steganography.
 
