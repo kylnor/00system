@@ -705,14 +705,15 @@ test('Cloudflare deploy order, Gate 4 collision refusal, revocation, and idempot
 
   // Teardown deletes DNS first, then Access app, then Tunnel, and is idempotent.
   const td1 = await teardownProbeResources({ client, receipt: finalReceipt, receiptPath });
-  assert.deepEqual(td1, { dns: 'deleted', access_app: 'deleted', tunnel: 'deleted', errors: [] });
+  assert.deepEqual(td1, { dns: 'deleted', revoke_tokens: 'revoked', access_app: 'deleted', tunnel: 'deleted', warnings: [], errors: [] });
   const td2 = await teardownProbeResources({ client, receipt: finalReceipt });
-  assert.deepEqual(td2, { dns: 'already_absent', access_app: 'already_absent', tunnel: 'already_absent', errors: [] });
+  assert.deepEqual(td2, { dns: 'already_absent', revoke_tokens: 'revoked', access_app: 'already_absent', tunnel: 'already_absent', warnings: [], errors: [] });
 
   // Stale torn-down receipt cannot recreate DNS.
   const tornDownReceipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
   assert.equal(tornDownReceipt.torn_down, true);
   await assert.rejects(() => createProbeDns({ client, receipt: tornDownReceipt }), /torn-down/i);
+  fs.rmSync(tokenPath, { force: true });
   const customUris = ['https://connector.example.com/oauth/callback'];
   const envFile = path.join(top, 'mock-token.env');
   fs.writeFileSync(envFile, 'CLOUDFLARE_API_TOKEN=fixture-scoped-token\n');
@@ -1378,4 +1379,132 @@ test('install-units rejects relative mounts and token paths that resolve inside 
     fs.unlinkSync(dirAlias);
   }
   assert.equal(fs.existsSync(unitDir), false);
+});
+
+test('deploy-cf refuses live receipt or non-empty token file, and teardown-cf surfaces revoke_tokens failures (issue #10)', async t => {
+  const { top } = makeTempWorkspace(t);
+  const receiptPath = path.join(top, 'receipt.json');
+  const tokenPath = path.join(top, 'tunnel-token');
+  let networkCalls = 0;
+  const noopClient = {
+    request: async () => { networkCalls++; return []; },
+    requestFull: async () => { networkCalls++; return { result: [] }; },
+  };
+  const baseDeploy = {
+    client: noopClient,
+    zoneName: 'example.com',
+    hostname: 'memory-new.example.com',
+    tunnelName: 'tunnel-new',
+    originUrl: 'http://127.0.0.1:48271',
+    allowedEmail: 'owner@example.com',
+    receiptPath,
+    tunnelTokenPath: tokenPath,
+    live: true,
+  };
+
+  // Live receipt (torn_down: false) is refused before any API call.
+  fs.writeFileSync(receiptPath, JSON.stringify({ hostname: 'memory-old.example.com', torn_down: false }));
+  await assert.rejects(() => deployProbeResources(baseDeploy), /Refusing to overwrite live receipt/);
+  assert.equal(networkCalls, 0);
+
+  // Torn-down receipt is allowed, but a non-empty tunnel token file is still refused.
+  fs.writeFileSync(receiptPath, JSON.stringify({ hostname: 'memory-old.example.com', torn_down: true }));
+  fs.writeFileSync(tokenPath, 'existing-tunnel-token');
+  await assert.rejects(() => deployProbeResources(baseDeploy), /Refusing to overwrite non-empty tunnel token file/);
+  assert.equal(networkCalls, 0);
+  assert.equal(fs.readFileSync(tokenPath, 'utf8'), 'existing-tunnel-token');
+
+  // teardown-cf surfaces revoke_tokens failure in results without blocking torn_down when resources delete.
+  const teardownReceipt = path.join(top, 'teardown-receipt.json');
+  const liveReceipt = {
+    schema: 1,
+    account_id: 'acc-1',
+    zone_id: 'zone-1',
+    hostname: 'memory.example.com',
+    access_app_id: 'app-1',
+    access_policy_id: 'pol-1',
+    tunnel_id: 'tun-1',
+    dns_record_id: 'dns-1',
+    torn_down: false,
+  };
+  fs.writeFileSync(teardownReceipt, JSON.stringify(liveReceipt));
+  const mockClient = {
+    request: async (method, endpoint) => {
+      if (method === 'POST' && endpoint.endsWith('/revoke_tokens')) {
+        const err = new Error('edge timeout');
+        err.status = 502;
+        throw err;
+      }
+      return {};
+    },
+  };
+  const res = await teardownProbeResources({ client: mockClient, receipt: liveReceipt, receiptPath: teardownReceipt });
+  assert.equal(res.dns, 'deleted');
+  assert.equal(res.access_app, 'deleted');
+  assert.equal(res.tunnel, 'deleted');
+  assert.equal(res.revoke_tokens, 'failed');
+  assert.equal(res.warnings.length, 1);
+  assert.equal(res.warnings[0].resource, 'revoke_tokens');
+  assert.match(res.warnings[0].message, /24h|edge timeout/);
+  assert.equal(JSON.parse(fs.readFileSync(teardownReceipt, 'utf8')).torn_down, true);
+
+  // Concurrent deploy on the same receipt/token path is refused while first is in flight.
+  fs.rmSync(receiptPath, { force: true });
+  fs.rmSync(tokenPath, { force: true });
+  let releaseFirst;
+  const firstEntered = new Promise(resolve => {
+    const slowClient = {
+      request: async () => {
+        resolve();
+        await new Promise(r => { releaseFirst = r; });
+        return [];
+      },
+      requestFull: async () => ({ result: [] }),
+    };
+    baseDeploy._slowPromise = deployProbeResources({ ...baseDeploy, client: slowClient }).catch(() => {});
+  });
+  await firstEntered;
+  await assert.rejects(() => deployProbeResources(baseDeploy), /Another deploy is already using/);
+  releaseFirst();
+  await baseDeploy._slowPromise;
+
+  // Leftover zero-byte lock files from an interrupted deploy (e.g. Ctrl-C / SIGKILL) do not block retries.
+  assert.equal(fs.existsSync(`${receiptPath}.deploy.lock`), true);
+  assert.equal(fs.statSync(`${receiptPath}.deploy.lock`).size, 0);
+  await assert.rejects(() => deployProbeResources(baseDeploy), /Cloudflare zone not found/);
+
+  // Teardown error still surfaces revoke_tokens warning in the thrown message.
+  const bothFailClient = {
+    request: async (method, endpoint) => {
+      if (method === 'POST' && endpoint.endsWith('/revoke_tokens')) {
+        const err = new Error('revoke down');
+        err.status = 503;
+        throw err;
+      }
+      if (method === 'DELETE' && endpoint.includes('/cfd_tunnel/')) {
+        const err = new Error('tunnel delete failed');
+        err.status = 500;
+        throw err;
+      }
+      return {};
+    },
+  };
+  await assert.rejects(
+    () => teardownProbeResources({ client: bothFailClient, receipt: liveReceipt, receiptPath: teardownReceipt }),
+    /tunnel delete failed.*warnings:.*revoke_tokens.*revoke down/,
+  );
+});
+
+test('stableEntryPath prefers sibling current/index.js for release-layout installs', t => {
+  const { stableEntryPath } = require('../lib/gateway/units');
+  const { top } = makeTempWorkspace(t);
+  const relDir = path.join(top, 'releases', 'abc123');
+  fs.mkdirSync(relDir, { recursive: true });
+  const entry = path.join(relDir, 'index.js');
+  fs.writeFileSync(entry, '// entry\n');
+  // Without current symlink, returns resolved release path.
+  assert.equal(stableEntryPath(entry), entry);
+  // With current symlink pointing at the same release, returns current/index.js.
+  fs.symlinkSync(relDir, path.join(top, 'current'));
+  assert.equal(stableEntryPath(entry), path.join(top, 'current', 'index.js'));
 });

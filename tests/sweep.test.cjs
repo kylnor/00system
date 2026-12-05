@@ -2711,3 +2711,85 @@ test('a link in the middle of the path to an Antigravity brain still leads throu
     t.done();
   }
 });
+
+test('sweep follow-ups: stale stage cleanup, sameFile inode check, Gemini warning row, and Antigravity attachment tags (issue #7)', () => {
+  const { sameFile } = require('../lib/vault/sweep');
+  const t = setup();
+  try {
+    // 1. Stale stage-*.tmp files are cleaned up on non-dry-run sweep; fresh ones remain.
+    const runtime = path.join(t.vaultRoot, '.00system');
+    const staleStage = path.join(runtime, 'stage-00000000-0000-4000-8000-000000000001.tmp');
+    const freshStage = path.join(runtime, 'stage-00000000-0000-4000-8000-000000000002.tmp');
+    fs.writeFileSync(staleStage, 'abandoned');
+    fs.writeFileSync(freshStage, 'in-flight');
+    const oldTime = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(staleStage, oldTime, oldTime);
+
+    // 2. Gemini warning bookkeeping row after an answer leaves the final reply standing.
+    const gemAt = n => `2026-08-01T10:0${n}:00.000Z`;
+    writeLines(geminiFile(t.source), [
+      geminiHeader('gem-warning-bookkeeping'),
+      { id: 'u1', timestamp: gemAt(1), type: 'user', content: [{ text: 'Confirm the harbor staging schedule.' }] },
+      { id: 'g1', timestamp: gemAt(1), type: 'gemini', content: 'The decision is to stage harbor shipments on Fridays.' },
+      { id: 'w1', timestamp: gemAt(1), type: 'warning', content: 'Context window approaching soft limit.' },
+    ]);
+    const gemRes = sweep(t.vaultRoot, { harness: 'gemini', source: t.source });
+    assert.equal(gemRes.turns.imported, 1);
+    assert.equal(fs.existsSync(staleStage), false, 'stale stage file should be cleaned');
+    assert.equal(fs.existsSync(freshStage), true, 'fresh stage file should be preserved');
+
+    // 3. sameFile notices a replacement file with identical size and mtime (different inode).
+    const f1 = path.join(t.base, 'log-a.jsonl');
+    const f2 = path.join(t.base, 'log-b.jsonl');
+    fs.writeFileSync(f1, '1234567890');
+    fs.writeFileSync(f2, 'abcdefghij');
+    const fixed = new Date('2026-08-01T12:00:00.000Z');
+    fs.utimesSync(f1, fixed, fixed);
+    fs.utimesSync(f2, fixed, fixed);
+    assert.equal(sameFile(fs.statSync(f1), fs.statSync(f2)), false);
+    assert.equal(sameFile(fs.statSync(f1), fs.statSync(f1)), true);
+
+    // 4. Antigravity T3 Code wrapper with <attached_files> after </user_request> unwraps cleanly.
+    const agSource = path.join(t.base, 'ag-attach');
+    const wrapped = '<USER_REQUEST><t3_code_instructions>Rules.</t3_code_instructions><user_request>Describe the cedar rollout plan.</user_request><runtime_info>Info.</runtime_info><attached_files>notes.md</attached_files></USER_REQUEST>';
+    writeLines(antigravityFile(agSource, 'conv-attach'), [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-08-01T14:00:00Z', content: wrapped },
+      ...agReply(1, '2026-08-01T14:00:30Z', 'The decision is to ship cedar in phase two.'),
+    ]);
+    const agRes = sweep(t.vaultRoot, { harness: 'antigravity', source: agSource });
+    assert.equal(agRes.turns.imported, 1);
+    const agRec = records(t.vaultRoot).find(r => r.metadata.sources && r.metadata.sources.includes('sweep:antigravity'));
+    assert.ok(agRec);
+    assert.ok(agRec.raw.includes('Describe the cedar rollout plan.'));
+    assert.ok(!agRec.raw.includes('t3_code_instructions'));
+
+    // 5. Sibling attachment blocks with user text between them must not discard the text between them.
+    const agSiblingSource = path.join(t.base, 'ag-sibling');
+    const siblingWrapped = '<USER_REQUEST><t3_code_instructions>Rules.</t3_code_instructions><user_request>Describe the cedar rollout plan.</user_request><attached_files>a.md</attached_files>\nKeep cedar phase two pinned.\n<attached_files>b.md</attached_files></USER_REQUEST>';
+    writeLines(antigravityFile(agSiblingSource, 'conv-sibling'), [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-08-01T15:00:00Z', content: siblingWrapped },
+      ...agReply(1, '2026-08-01T15:00:30Z', 'The decision is to keep cedar phase two pinned.'),
+    ]);
+    const agSibRes = sweep(t.vaultRoot, { harness: 'antigravity', source: agSiblingSource });
+    assert.equal(agSibRes.turns.imported, 1);
+    const agSibRec = records(t.vaultRoot).find(r => r.raw.includes('keep cedar phase two pinned'));
+    assert.ok(agSibRec);
+    assert.ok(agSibRec.raw.includes('Keep cedar phase two pinned.'));
+
+    // 6. Codex split-tag rejection in typed prompt does not fall back to labelled prompt view.
+    const cdxSource = path.join(t.base, 'codex-split-fallback');
+    writeLines(codexFile(cdxSource), [
+      codexMeta('cdx-split-no-fallback'),
+      { timestamp: '2026-08-01T16:00:00.000Z', type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-split' } },
+      { timestamp: '2026-08-01T16:00:00.000Z', type: 'event_msg', payload: { type: 'user_message', message: 'Check <hook_' } },
+      { timestamp: '2026-08-01T16:00:00.000Z', type: 'event_msg', payload: { type: 'user_message', message: 'context> payload' } },
+      { timestamp: '2026-08-01T16:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', internal_chat_message_metadata_passthrough: { content_item_kinds: ['user.text'], turn_id: 'turn-split' }, content: [{ type: 'input_text', text: 'FIXTURE-FALLBACK-PROMPT should not be used' }] } },
+      { timestamp: '2026-08-01T16:00:30.000Z', type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-split', last_agent_message: 'The decision is to reject split-tag fallbacks.' } },
+    ]);
+    const cdxRes = sweep(t.vaultRoot, { harness: 'codex', source: cdxSource });
+    assert.equal(cdxRes.turns.imported, 0);
+    assert.deepEqual(cdxRes.skipped, { injected_preamble: 1 });
+  } finally {
+    t.done();
+  }
+});
