@@ -21,7 +21,7 @@ const {
 const INDEX_JS = path.resolve(__dirname, '..', 'index.js');
 
 function tmpDir(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
 }
 
 function mockSpawnOk() {
@@ -152,6 +152,14 @@ test('connectSsh (always mode) verifies MCP probe, writes configs, and protects 
       homeDir: home,
       spawnImpl: () => { probed = true; return mockSpawnOk()(); },
     }), /Unsupported remote harness/);
+    // Empty harnesses list throws before probing
+    assert.throws(() => connectSsh('alice@vaultbox', {
+      remoteRoot: '/home/alice/00system-vault',
+      mode: 'always',
+      harnesses: ' , ',
+      homeDir: home,
+      spawnImpl: () => { probed = true; return mockSpawnOk()(); },
+    }), /at least one harness/);
     assert.equal(probed, false);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
