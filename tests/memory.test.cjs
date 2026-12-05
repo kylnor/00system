@@ -1771,3 +1771,91 @@ test('config path rejects named pipes and directories without hanging (issue #4)
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('memory reads and writes emit Recalled from / Recorded as receipts and MCP instructions', () => {
+  const base = tempDir();
+  const vaultRoot = path.join(base, 'memory');
+  try {
+    initialize(vaultRoot, { synth: 'builder', owner: 'owner', saveConfig: false });
+    const vault = createVault(vaultRoot, 'builder');
+
+    const threadLink = 't3-thread://v2/573e0a3a-45f2-4b8e-a1e6-591c69a51169/11111111-2222-3333-4444-555555555555';
+    const logged = vault.log({
+      key: 'receipt-smoke-1',
+      kind: 'note',
+      title: 'Receipt smoke note',
+      body: 'Confirm that receipts carry the stable record id.',
+      sources: [threadLink],
+    });
+    assert.equal(logged.state, 'committed');
+    assert.equal(logged.receipt, `Recorded as ${logged.id}`);
+
+    const replay = vault.log({
+      key: 'receipt-smoke-1',
+      kind: 'note',
+      title: 'Receipt smoke note',
+      body: 'Confirm that receipts carry the stable record id.',
+      sources: [threadLink],
+    });
+    assert.equal(replay.state, 'already_committed');
+    assert.equal(replay.receipt, `Recorded as ${logged.id}`);
+
+    const fts = vault.search({ query: 'Receipt smoke note' });
+    assert.equal(fts.state, 'matched');
+    assert.equal(fts.results[0].receipt, `Recalled from ${logged.id}`);
+
+    const byThread = vault.search({ query: threadLink });
+    assert.equal(byThread.state, 'matched');
+    assert.equal(byThread.results[0].receipt, `Recalled from ${logged.id}`);
+
+    const readRes = vault.read({ id: logged.id });
+    assert.equal(readRes.receipt, `Recalled from ${logged.id}`);
+
+    const draftFile = path.join(base, 'decision.md');
+    fs.writeFileSync(draftFile, '# Always cite memory receipts\n\nCite record IDs visibly.\n');
+    const approved = approveLocal(vaultRoot, draftFile, {
+      id: 'cite-memory-receipts',
+      kind: 'decision',
+      rationale: 'Makes recalled and recorded IDs visible in replies.',
+    });
+    assert.equal(approved.receipt, 'Recorded as cite-memory-receipts');
+
+    const oriented = vault.orient({});
+    const atlasHit = oriented.evidence.find(item => item.id === 'cite-memory-receipts');
+    assert.ok(atlasHit);
+    assert.equal(atlasHit.receipt, 'Recalled from cite-memory-receipts');
+
+    const shared = fs.readFileSync(path.join(vaultRoot, 'crew', 'shared.md'), 'utf8');
+    assert.match(shared, /Recalled from <id>/);
+    assert.match(shared, /Recorded as <id>/);
+
+    const mcp = spawnSync(process.execPath, [
+      '--no-warnings=ExperimentalWarning',
+      INDEX_JS,
+      'memory', 'stdio',
+      '--root', vaultRoot,
+      '--caller', 'builder',
+    ], {
+      input: [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+        '',
+      ].join('\n'),
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(mcp.status, 0);
+    const lines = mcp.stdout.trim().split('\n').map(line => JSON.parse(line));
+    const initResp = lines.find(msg => msg.id === 1);
+    assert.match(initResp.result.instructions, /Recalled from <id>/);
+    assert.match(initResp.result.instructions, /Recorded as <id>/);
+    const toolsResp = lines.find(msg => msg.id === 2);
+    const byName = Object.fromEntries(toolsResp.result.tools.map(t => [t.name, t.description]));
+    assert.match(byName.orient, /Recalled from <id>/);
+    assert.match(byName.recall_search, /Recalled from <id>/);
+    assert.match(byName.recall_read, /Recalled from <id>/);
+    assert.match(byName.recall_log, /Recorded as <id>/);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
