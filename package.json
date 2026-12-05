@@ -1,6 +1,6 @@
 {
   "name": "00system",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.",
   "bin": {
     "00system": "./index.js"
