@@ -34,6 +34,7 @@ Usage:
   00system init [--root <path>] [--synth <name>] [--owner <name>] [--voice <preset>] [--strict] [--force]
   00system voices <list|show|apply>      Browse or apply optional voice presets for crew/<synth>/voice.md
   00system memory <command> [options]    Local Markdown vault & MCP server (alias: vault)
+  00system gateway <command> [options]   Read-only remote MCP gateway
   00system zero   <command> [options]    Household manager, daily rounds, doctor & OS schedule
   00system lab    <command> [options]    Disposable offline quarantine lab
 
@@ -81,6 +82,11 @@ async function run() {
   }
   if (command === 'memory' || command === 'vault') {
     const { main } = require('./lib/vault/cli');
+    await main(args);
+    return;
+  }
+  if (command === 'gateway') {
+    const { main } = require('./lib/gateway/cli');
     await main(args);
     return;
   }

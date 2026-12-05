@@ -54,6 +54,10 @@ This creates your local Markdown vault (default `~/.00system/memory`), writes `.
 00system memory disconnect codex
 ```
 
+### Connect ChatGPT or Claude over HTTPS
+
+On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recall_search`, and `recall_read` through Cloudflare Tunnel and Access Managed OAuth. The gateway mounts the vault's canonical files read-only and maintains its search index separately. The [gateway guide](governance/remote-gateway.md) covers isolated probes, caller registration, systemd user units, and revocation.
+
 ### Inspect untrusted repos, packages, and archives in the Lab
 
 ```bash
