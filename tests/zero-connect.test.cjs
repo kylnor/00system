@@ -447,6 +447,16 @@ test('zero connect CLI rejects missing flag value before --dry-run and validates
   assert.notEqual(emptyHarnesses.status, 0);
   assert.match(emptyHarnesses.stderr, /at least one harness/);
 
+  const promptWithEmptyHarnesses = spawnSync(process.execPath, [
+    INDEX_JS, 'zero', 'connect', 'ssh', 'alice@vaultbox',
+    '--remote-root', '/home/alice/00system-vault',
+    '--mode', 'prompt',
+    '--harnesses', '',
+    '--dry-run',
+  ], { encoding: 'utf8' });
+  assert.notEqual(promptWithEmptyHarnesses.status, 0);
+  assert.match(promptWithEmptyHarnesses.stderr, /only valid with `--mode always`/);
+
   const okDryRun = spawnSync(process.execPath, [
     INDEX_JS, 'zero', 'connect', 'ssh', 'alice@vaultbox',
     '--remote-root', '/home/alice/00system-vault',
