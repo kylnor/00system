@@ -26,6 +26,9 @@ Core operating rules:
 | `00system zero rounds [--root <path>] [--accept-baseline] [--notify] [--backup <dir>] [--max-backup-age <days>] [--quiet]` | Deterministic drift check across `atlas/`, `sources/`, and `crew/` | 0 |
 | `00system zero doctor [--root <path>] [--fix-safe] [--backup <dir>]` | Combined check of vault health, rounds, Zero setup, and connected harnesses (`--fix-safe` rebuilds only disposable SQLite FTS5) | 0 |
 | `00system zero schedule <on\|off\|status> [--root <path>] [--time 08:00] [--notify] [--dry-run]` | Manage the daily OS timer (`systemd --user` on Linux, `launchd` on macOS, `schtasks` command on Windows) | 0 |
+| `00system zero connect local [--root <path>] [--harnesses <list>] [--caller <name>] [--capture] [--dry-run]` | Wire and verify local CLI harnesses (`claude`, `codex`, `antigravity`) | 0 |
+| `00system zero connect ssh <user@host> --remote-root <path> [--mode always\|prompt] [--identity <path>] [--dry-run]` | Verify live SSH MCP handshake and wire another machine (always-on or interactive *"connect or keep separate?"* prompt) | 0 |
+| `00system zero connect web <claude\|chatgpt\|gemini> [--host <domain>] [--redirect-uri <https-uri>] [--receipt <path>] [--token-env <path>] [--dry-run]` | Verify remote gateway and wire Claude.ai, ChatGPT, or Gemini Web (adds Gemini's redirect URI to Cloudflare Access and registers a `client_secret_post` OAuth client) | 0 |
 | `00system voices list [--group <group>] [--text]` | List the 23 optional communication-register voice templates (alias: `00system zero voices list`) | 0 |
 | `00system voices show <id> [--text]` | Read an optional voice template before applying it | 0 |
 | `00system voices apply <id> [--root <path>] [--synth <name>] [--force]` | Apply an optional voice template to `crew/<synth>/voice.md` (refuses to overwrite custom voices or `crew/zero/voice.md` without `--force`) | 0 |
