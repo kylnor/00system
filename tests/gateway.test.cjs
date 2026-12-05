@@ -1487,6 +1487,23 @@ test('deploy-cf refuses live receipt or non-empty token file, and teardown-cf su
   );
   assert.equal(fs.existsSync(path.join(relPriv, 'token.deploy.lock')), true);
 
+  // Missing real parent must fail with ENOENT and never fall back to a lexical sibling directory.
+  const lexicalPriv = path.join(top, 'private');
+  fs.mkdirSync(lexicalPriv, { recursive: true });
+  await assert.rejects(
+    () => deployProbeResources({ ...baseDeploy, receiptPath: path.join(relPriv, 'rec2.json'), tunnelTokenPath: `${currentLink}/../missing-real/token` }),
+    /ENOENT/,
+  );
+  await assert.rejects(
+    () => deployProbeResources({ ...baseDeploy, receiptPath: path.join(relPriv, 'rec2.json'), tunnelTokenPath: `${top}/missing-dir/../token` }),
+    /ENOENT/,
+  );
+  assert.equal(fs.readdirSync(lexicalPriv).length, 0);
+  await assert.rejects(
+    () => deployProbeResources({ ...baseDeploy, receiptPath: `${relPriv}/rec/`, tunnelTokenPath: `${relPriv}/tok` }),
+    /Refusing non-regular output path/,
+  );
+
   // Teardown error still surfaces revoke_tokens warning in the thrown message.
   const bothFailClient = {
     request: async (method, endpoint) => {
