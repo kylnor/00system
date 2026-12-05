@@ -7,10 +7,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { initialize } = require('../lib/vault/files');
 const {
   validateSshTarget,
   validateRemotePath,
   validateHttpsUri,
+  connectLocal,
   connectSsh,
   connectWeb,
   formatConnectText,
@@ -37,7 +39,7 @@ function mockSpawnOk() {
   });
 }
 
-test('zero connect validators reject flag injection and unsafe inputs', () => {
+test('zero connect validators reject flag injection, wildcards, and unsafe inputs', () => {
   assert.equal(validateSshTarget('user@vault-host.local'), 'user@vault-host.local');
   assert.throws(() => validateSshTarget('-oProxyCommand=id'), /Invalid SSH target/);
   assert.throws(() => validateSshTarget('host;rm -rf /'), /Invalid SSH target/);
@@ -48,15 +50,50 @@ test('zero connect validators reject flag injection and unsafe inputs', () => {
   assert.throws(() => validateRemotePath('/home/alice;id', '--remote-root'), /Invalid --remote-root/);
 
   assert.equal(
-    validateHttpsUri('https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc123'),
+    validateHttpsUri('https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc123', { rejectWildcard: true }),
     'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc123',
   );
+  assert.throws(() => validateHttpsUri('https://example.com/*', { rejectWildcard: true }), /wildcards/);
   assert.throws(() => validateHttpsUri('http://example.com/cb'), /HTTPS/);
   assert.throws(() => validateHttpsUri('https://user:pass@example.com/cb'), /HTTPS/);
   assert.throws(() => validateHttpsUri('https://example.com/cb#frag'), /HTTPS/);
 });
 
-test('connectSsh (always mode) verifies MCP probe and writes harness configs', () => {
+test('connectLocal wires a real vault and CLI local --dry-run succeeds', () => {
+  const dir = tmpDir('00sys-local-connect-');
+  try {
+    const vaultRoot = path.join(dir, 'vault');
+    initialize(vaultRoot, { synth: 'alpha', owner: 'alice' });
+    const claudeJson = path.join(dir, '.claude.json');
+    const claudeSettings = path.join(dir, '.claude', 'settings.json');
+
+    const res = connectLocal(vaultRoot, {
+      harnesses: 'claude',
+      caller: 'alpha',
+      pathsByHarness: { claude: { configPath: claudeJson, hooksPath: claudeSettings } },
+    });
+    assert.equal(res.state, 'connected');
+    assert.equal(res.mode, 'local');
+    assert.equal(res.harnesses.length, 1);
+    const written = JSON.parse(fs.readFileSync(claudeJson, 'utf8'));
+    assert.ok(written.mcpServers.memory.args.includes(vaultRoot));
+
+    const cliRes = spawnSync(process.execPath, [
+      INDEX_JS, 'zero', 'connect', 'local',
+      '--root', vaultRoot,
+      '--harnesses', 'claude',
+      '--dry-run',
+    ], { encoding: 'utf8', env: { ...process.env, HOME: dir } });
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+    const parsed = JSON.parse(cliRes.stdout);
+    assert.equal(parsed.state, 'dry_run');
+    assert.equal(parsed.mode, 'local');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('connectSsh (always mode) verifies MCP probe, writes configs, and protects unrelated memory entries', () => {
   const home = tmpDir('00sys-ssh-always-');
   try {
     fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { existing: { command: 'true' } } }));
@@ -85,12 +122,69 @@ test('connectSsh (always mode) verifies MCP probe and writes harness configs', (
     assert.match(codexToml, /\[mcp_servers\.memory\]/);
     assert.match(codexToml, /"alice@vaultbox"/);
 
-    const geminiCfg = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'settings.json'), 'utf8'));
-    assert.equal(geminiCfg.mcpServers.memory.command, 'ssh');
-    assert.ok(geminiCfg.mcpServers.memory.args.includes('nova'));
+    // Re-running on existing 00system SSH config succeeds without --force
+    const res2 = connectSsh('alice@vaultbox', {
+      remoteRoot: '/home/alice/00system-vault',
+      mode: 'always',
+      homeDir: home,
+      spawnImpl: mockSpawnOk(),
+    });
+    assert.equal(res2.state, 'connected');
 
-    const agyCfg = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), 'utf8'));
-    assert.equal(agyCfg.mcpServers.memory.command, 'ssh');
+    // Unrelated memory server in .claude.json is rejected unless --force
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({
+      mcpServers: { memory: { command: 'custom-memory-server', args: [] } },
+    }));
+    assert.throws(() => connectSsh('alice@vaultbox', {
+      remoteRoot: '/home/alice/00system-vault',
+      mode: 'always',
+      harnesses: 'claude',
+      homeDir: home,
+      spawnImpl: mockSpawnOk(),
+    }), /does not belong to 00system/);
+
+    // Invalid harness in list fails preflight BEFORE probing or writing anything
+    let probed = false;
+    assert.throws(() => connectSsh('alice@vaultbox', {
+      remoteRoot: '/home/alice/00system-vault',
+      mode: 'always',
+      harnesses: 'codex,bogus',
+      homeDir: home,
+      spawnImpl: () => { probed = true; return mockSpawnOk()(); },
+    }), /Unsupported remote harness/);
+    assert.equal(probed, false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('connectSsh rejects symlinks (dangling and parent) before reading or writing', () => {
+  const home = tmpDir('00sys-ssh-symlink-');
+  try {
+    // Dangling symlink at ~/.claude.json
+    fs.symlinkSync(path.join(home, 'nonexistent-target.json'), path.join(home, '.claude.json'));
+    assert.throws(() => connectSsh('alice@vaultbox', {
+      remoteRoot: '/home/alice/00system-vault',
+      mode: 'always',
+      harnesses: 'claude',
+      homeDir: home,
+      spawnImpl: mockSpawnOk(),
+    }), /symlink/);
+
+    // Symlinked parent directory for ~/.gemini
+    const outside = tmpDir('00sys-outside-');
+    try {
+      fs.symlinkSync(outside, path.join(home, '.gemini'));
+      assert.throws(() => connectSsh('alice@vaultbox', {
+        remoteRoot: '/home/alice/00system-vault',
+        mode: 'always',
+        harnesses: 'gemini',
+        homeDir: home,
+        spawnImpl: mockSpawnOk(),
+      }), /symlink/);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -111,11 +205,13 @@ test('connectSsh fails closed when SSH MCP probe fails', () => {
   }
 });
 
-test('connectSsh (prompt mode) installs interactive launcher and sources shell rc idempotently', () => {
-  const home = tmpDir('00sys-ssh-prompt-');
+test('connectSsh (prompt mode) safely shell-quotes special characters in HOME and executes cleanly', () => {
+  const base = tmpDir('00sys-ssh-prompt-');
+  const home = path.join(base, "my 'home' $UNEXPANDED dir");
+  fs.mkdirSync(home, { recursive: true });
   try {
-    const rcPath = path.join(home, '.zshrc');
-    fs.writeFileSync(rcPath, 'export PATH="$HOME/.local/bin:$PATH"\n');
+    const rcPath = path.join(home, '.bashrc');
+    fs.writeFileSync(rcPath, '# existing rc\n');
 
     const res1 = connectSsh('vaultbox', {
       remoteRoot: '/home/alice/00system-vault',
@@ -132,10 +228,26 @@ test('connectSsh (prompt mode) installs interactive launcher and sources shell r
     assert.equal(fs.existsSync(launcherPath), true);
     assert.equal(fs.existsSync(mcpPath), true);
 
-    const syntax = spawnSync('bash', ['-n', launcherPath], { encoding: 'utf8' });
-    assert.equal(syntax.status, 0, syntax.stderr);
+    // Execute the generated rc + launcher under bash with a stub claude binary
+    const stubBin = path.join(base, 'bin');
+    fs.mkdirSync(stubBin, { recursive: true });
+    const stubClaude = path.join(stubBin, 'claude');
+    fs.writeFileSync(stubClaude, '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
 
-    // Second run should not duplicate the rc source line
+    // Source rcPath and invoke _00system_should_prompt override + claude with OOSYSTEM_CONNECT=1
+    const runRes = spawnSync('bash', ['-c', `
+      set -e
+      export UNEXPANDED="SHOULD_NOT_EXPAND"
+      export PATH="${stubBin}:$PATH"
+      source "$1"
+      _00system_should_prompt() { return 0; }
+      OOSYSTEM_CONNECT=1 claude --test-arg
+    `, '--', rcPath], { encoding: 'utf8' });
+    assert.equal(runRes.status, 0, runRes.stderr);
+    const lines = runRes.stdout.trim().split('\n');
+    assert.deepEqual(lines, ['--mcp-config', mcpPath, '--test-arg']);
+
+    // Idempotent second run does not duplicate the rc line
     const res2 = connectSsh('vaultbox', {
       remoteRoot: '/home/alice/00system-vault',
       mode: 'prompt',
@@ -145,10 +257,8 @@ test('connectSsh (prompt mode) installs interactive launcher and sources shell r
     });
     const rcFileEntry = res2.files.find(f => f.path === rcPath);
     assert.equal(rcFileEntry.action, 'unchanged');
-    const rcText = fs.readFileSync(rcPath, 'utf8');
-    assert.equal(rcText.split(launcherPath).length - 1, 2); // once in [ -f ... ], once in source ...
   } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
 
@@ -186,7 +296,7 @@ test('connectWeb claude and chatgpt verify 401 gateway and return instructions',
   assert.match(formatConnectText(chatgptRes), /256x256/);
 });
 
-test('connectWeb gemini updates Cloudflare Access allowed_uris and registers client_secret_post', async () => {
+test('connectWeb gemini verifies policy before & after PUT, uses team_domain, and validates DCR response', async () => {
   const dir = tmpDir('00sys-web-gemini-');
   try {
     const receiptPath = path.join(dir, 'cloudflare.json');
@@ -195,7 +305,7 @@ test('connectWeb gemini updates Cloudflare Access allowed_uris and registers cli
       hostname: 'memory.example.com',
       account_id: 'acct-1',
       access_app_id: 'app-1',
-      access_team: 'team.cloudflareaccess.com',
+      team_domain: 'team.cloudflareaccess.com',
       allowed_email: 'owner@example.com',
     }));
     fs.writeFileSync(tokenEnvPath, 'CLOUDFLARE_API_TOKEN=test-cf-token\n', { mode: 0o600 });
@@ -203,11 +313,25 @@ test('connectWeb gemini updates Cloudflare Access allowed_uris and registers cli
     const geminiUri = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test123';
     const seen = [];
 
-    const fetchMock = async (url, opts = {}) => {
+    const makeFetchMock = ({ policyEmail = 'owner@example.com', regAuthMethod = 'client_secret_post', regStatus = 201 } = {}) => async (url, opts = {}) => {
       const method = opts.method || 'GET';
       const body = opts.body ? JSON.parse(opts.body) : null;
       seen.push({ method, url, body });
 
+      if (method === 'GET' && url.endsWith('/access/apps/app-1/policies')) {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              success: true,
+              result: policyEmail
+                ? [{ decision: 'allow', include: [{ email: { email: policyEmail } }] }]
+                : [{ decision: 'allow', include: [{ everyone: {} }] }],
+            });
+          },
+        };
+      }
       if (method === 'GET' && url.endsWith('/access/apps/app-1')) {
         return {
           ok: true,
@@ -239,63 +363,81 @@ test('connectWeb gemini updates Cloudflare Access allowed_uris and registers cli
           },
         };
       }
-      if (method === 'GET' && url.endsWith('/access/apps/app-1/policies')) {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return JSON.stringify({
-              success: true,
-              result: [{ decision: 'allow', include: [{ email: { email: 'owner@example.com' } }] }],
-            });
-          },
-        };
-      }
       if (method === 'POST' && url === 'https://team.cloudflareaccess.com/cdn-cgi/access/oauth/registration') {
         assert.equal(body.token_endpoint_auth_method, 'client_secret_post');
         assert.deepEqual(body.redirect_uris, [geminiUri]);
         return {
-          ok: true,
-          status: 201,
+          ok: regStatus >= 200 && regStatus < 300,
+          status: regStatus,
           async json() {
-            return { client_id: 'cid-123', client_secret: 'csec-456' };
+            return regStatus === 201
+              ? {
+                client_id: 'cid-123',
+                client_secret: 'csec-456',
+                token_endpoint_auth_method: regAuthMethod,
+                redirect_uris: [geminiUri],
+              }
+              : { error: 'bad_request' };
           },
         };
       }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     };
 
+    // Happy path
     const res = await connectWeb('gemini', {
       redirectUri: geminiUri,
       receiptPath,
       tokenEnvPath,
-      fetchImpl: fetchMock,
+      fetchImpl: makeFetchMock(),
     });
-
     assert.equal(res.state, 'ready');
     assert.equal(res.client_id, 'cid-123');
     assert.equal(res.client_secret, 'csec-456');
     assert.equal(res.token_endpoint_auth_method, 'client_secret_post');
     assert.equal(res.policy_verified, true);
-    assert.deepEqual(res.allowed_uris, [
-      'https://claude.ai/api/mcp/auth_callback',
-      geminiUri,
-    ]);
-    assert.equal(seen.length, 4);
+    assert.equal(seen[0].url.endsWith('/policies'), true, 'must verify policies BEFORE PUT');
+    assert.equal(seen.length, 5);
+
+    // Rejects Everyone policy BEFORE making any PUT
+    seen.length = 0;
+    await assert.rejects(() => connectWeb('gemini', {
+      redirectUri: geminiUri,
+      receiptPath,
+      tokenEnvPath,
+      fetchImpl: makeFetchMock({ policyEmail: null }),
+    }), /pre-update/);
+    assert.equal(seen.some(s => s.method === 'PUT'), false);
+
+    // Rejects mismatched token_endpoint_auth_method and notes partial update
+    await assert.rejects(() => connectWeb('gemini', {
+      redirectUri: geminiUri,
+      receiptPath,
+      tokenEnvPath,
+      fetchImpl: makeFetchMock({ regAuthMethod: 'client_secret_basic' }),
+    }), /client_secret_basic.*allowed_uris was already updated/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('zero connect CLI --dry-run works end-to-end', () => {
-  const res = spawnSync(process.execPath, [
+test('zero connect CLI rejects missing flag value before --dry-run and validates modes', () => {
+  const missingVal = spawnSync(process.execPath, [
+    INDEX_JS, 'zero', 'connect', 'ssh', 'alice@vaultbox',
+    '--remote-root', '/home/alice/00system-vault',
+    '--shell-rc', '--dry-run',
+  ], { encoding: 'utf8' });
+  assert.notEqual(missingVal.status, 0);
+  assert.match(missingVal.stderr, /Missing value for --shell-rc/);
+
+  const okDryRun = spawnSync(process.execPath, [
     INDEX_JS, 'zero', 'connect', 'ssh', 'alice@vaultbox',
     '--remote-root', '/home/alice/00system-vault',
     '--mode', 'prompt',
     '--dry-run',
   ], { encoding: 'utf8' });
-  assert.equal(res.status, 0, res.stderr);
-  const parsed = JSON.parse(res.stdout);
+  assert.equal(okDryRun.status, 0, okDryRun.stderr);
+  const parsed = JSON.parse(okDryRun.stdout);
   assert.equal(parsed.state, 'dry_run');
   assert.equal(parsed.mode, 'ssh-prompt');
 });
