@@ -1738,3 +1738,36 @@ test('approveLocal verifies revision markers, resumes interrupted approval, and 
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('config path rejects named pipes and directories without hanging (issue #4)', { skip: process.platform === 'win32' }, () => {
+  const { execFileSync, spawnSync } = require('node:child_process');
+  const { readConfig, saveConfig } = require('../lib/config');
+  const base = tempDir();
+  const fifo = path.join(base, 'config.fifo');
+  const dir = path.join(base, 'config.dir');
+  const prevConfig = process.env.ZEROSYSTEM_CONFIG;
+  try {
+    execFileSync('mkfifo', [fifo]);
+    fs.mkdirSync(dir, { mode: 0o700 });
+
+    process.env.ZEROSYSTEM_CONFIG = fifo;
+    assert.throws(() => readConfig(), /Config path is not a regular file/);
+    assert.throws(() => saveConfig({ vault: base }), /Config path is not a regular file/);
+
+    process.env.ZEROSYSTEM_CONFIG = dir;
+    assert.throws(() => readConfig(), /Config path is not a regular file/);
+
+    const cli = spawnSync(process.execPath, [path.join(__dirname, '..', 'index.js'), 'memory', 'health'], {
+      env: { ...process.env, ZEROSYSTEM_CONFIG: fifo },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.notEqual(cli.status, 0);
+    assert.equal(cli.signal, null);
+    assert.match(cli.stderr, /Config path is not a regular file/);
+  } finally {
+    if (prevConfig === undefined) delete process.env.ZEROSYSTEM_CONFIG;
+    else process.env.ZEROSYSTEM_CONFIG = prevConfig;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
