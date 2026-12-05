@@ -1473,6 +1473,20 @@ test('deploy-cf refuses live receipt or non-empty token file, and teardown-cf su
   assert.equal(fs.statSync(`${receiptPath}.deploy.lock`).size, 0);
   await assert.rejects(() => deployProbeResources(baseDeploy), /Cloudflare zone not found/);
 
+  // Symlinked parent with .. resolves to the real filesystem parent for both lock and write.
+  const relDir = path.join(top, 'releases', 'v1');
+  const relPriv = path.join(top, 'releases', 'private');
+  fs.mkdirSync(relDir, { recursive: true });
+  fs.mkdirSync(relPriv, { recursive: true });
+  const currentLink = path.join(top, 'current');
+  fs.symlinkSync(relDir, currentLink);
+  const dotdotToken = `${currentLink}/../private/token`;
+  await assert.rejects(
+    () => deployProbeResources({ ...baseDeploy, receiptPath: path.join(relPriv, 'rec.json'), tunnelTokenPath: dotdotToken }),
+    /Cloudflare zone not found/,
+  );
+  assert.equal(fs.existsSync(path.join(relPriv, 'token.deploy.lock')), true);
+
   // Teardown error still surfaces revoke_tokens warning in the thrown message.
   const bothFailClient = {
     request: async (method, endpoint) => {
