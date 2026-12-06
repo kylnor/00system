@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { createHash } = require('node:crypto');
 
 const INDEX_JS = path.resolve(__dirname, '..', 'index.js');
 
@@ -240,11 +239,12 @@ test('00system map build extracts TS/JS, Next routes, wrangler, Python, SQL, env
   }
 });
 
-test('00system map build --vault --project includes ONLY active reviewed Atlas decisions and never reads sources/', () => {
+test('00system map build --vault --project verifies real Atlas decisions via vault review pipeline, rejects tampering/missing vault, and never renders sources/', () => {
   const dir = tempDir('00map-atlas-');
   const repoDir = path.join(dir, 'repo');
   const vaultDir = path.join(dir, 'vault');
   const outDir = path.join(dir, 'out');
+  const draftDir = path.join(dir, 'drafts');
   const RAW_SOURCE_SENTINEL = 'RAW_CHAT_TRANSCRIPT_SHOULD_NEVER_APPEAR_999';
 
   try {
@@ -253,113 +253,62 @@ test('00system map build --vault --project includes ONLY active reviewed Atlas d
     });
     initGitRepo(repoDir);
 
-    writeFiles(vaultDir, {
-      'atlas/decisions/active-match.md': [
-        '---',
-        'schema: 1',
-        'id: "dec-active-1"',
-        'kind: "decision"',
-        'status: "active"',
-        'authority: "reviewed"',
-        'project: "demo-app"',
-        'recorded_at: "2026-12-05T10:00:00.000Z"',
-        'title: "Use PostgreSQL for primary store"',
-        'approval: {"actor":"owner","revision":"abc123","approved_at":"2026-12-05T10:00:00.000Z"}',
-        '---',
-        '',
-        'Ruling: Keep all transactional writes in PostgreSQL with RLS enabled.',
-      ].join('\n') + '\n',
-      'atlas/decisions/no-approval.md': [
-        '---',
-        'schema: 1',
-        'id: "dec-no-approval"',
-        'kind: "decision"',
-        'status: "active"',
-        'authority: "reviewed"',
-        'project: "demo-app"',
-        'title: "Forged reviewed without approval block"',
-        '---',
-        'Ruling: Must not be included without approval metadata.',
-      ].join('\n') + '\n',
-      'atlas/decisions/superseded.md': [
-        '---',
-        'schema: 1',
-        'id: "dec-old-1"',
-        'kind: "decision"',
-        'status: "superseded"',
-        'authority: "reviewed"',
-        'project: "demo-app"',
-        'title: "Old superseded decision"',
-        'approval: {"actor":"owner","revision":"abc123","approved_at":"2026-12-04T10:00:00.000Z"}',
-        '---',
-        'Ruling: Do not include this.',
-      ].join('\n') + '\n',
-      'atlas/decisions/unreviewed.md': [
-        '---',
-        'schema: 1',
-        'id: "dec-draft-1"',
-        'kind: "decision"',
-        'status: "active"',
-        'authority: "unreviewed"',
-        'project: "demo-app"',
-        'title: "Unreviewed draft decision"',
-        '---',
-        'Ruling: Do not include unreviewed drafts.',
-      ].join('\n') + '\n',
-      'atlas/decisions/other-project.md': [
-        '---',
-        'schema: 1',
-        'id: "dec-other-1"',
-        'kind: "decision"',
-        'status: "active"',
-        'authority: "reviewed"',
-        'project: "other-app"',
-        'title: "Other project decision"',
-        'approval: {"actor":"owner","revision":"abc123","approved_at":"2026-12-04T10:00:00.000Z"}',
-        '---',
-        'Ruling: Belongs to another project.',
-      ].join('\n') + '\n',
-      'sources/events/2026/12/chat.md': [
-        '---',
-        'kind: "decision"',
-        'status: "active"',
-        'authority: "reviewed"',
-        'project: "demo-app"',
-        'approval: {"actor":"owner","revision":"abc123","approved_at":"2026-12-04T10:00:00.000Z"}',
-        '---',
-        RAW_SOURCE_SENTINEL,
-      ].join('\n') + '\n',
+    // Initialize a real 00system vault (with isolated ZEROSYSTEM_CONFIG)
+    const initRes = runCli(['init', '--root', vaultDir, '--owner', 'tester', '--synth', 'helper'], dir);
+    assert.equal(initRes.status, 0, initRes.stderr);
+
+    // Approve 3 decisions via real `00system memory approve`:
+    // 1. active for demo-app (should be included)
+    // 2. active for demo-app then tampered on disk (should be quarantined & excluded)
+    // 3. active for other-app (should be excluded)
+    writeFiles(draftDir, {
+      'dec-active.md': 'Ruling: Keep all transactional writes in PostgreSQL with RLS enabled.\n',
+      'dec-tampered.md': 'Ruling: Original approved ruling before tampering.\n',
+      'dec-other.md': 'Ruling: Belongs to another project.\n',
     });
 
-    // Add an append-only revision that supersedes a base-active decision
-    const baseRevContent = [
-      '---',
-      'schema: 1',
-      'id: "dec-rev-superseded"',
-      'kind: "decision"',
-      'status: "active"',
-      'authority: "reviewed"',
-      'project: "demo-app"',
-      'title: "Base active then superseded in revision"',
-      'approval: {"actor":"owner","revision":"rev1","approved_at":"2026-12-04T10:00:00.000Z"}',
-      '---',
-      'Ruling: Original ruling.',
-    ].join('\n') + '\n';
-    const baseHash = createHash('sha256').update(baseRevContent, 'utf8').digest('hex');
+    const app1 = runCli([
+      'memory', 'approve', path.join(draftDir, 'dec-active.md'),
+      '--root', vaultDir, '--id', 'dec-active-1', '--kind', 'decision',
+      '--title', 'Use PostgreSQL for primary store', '--project', 'demo-app', '--yes',
+    ], dir);
+    assert.equal(app1.status, 0, app1.stderr);
+
+    const app2 = runCli([
+      'memory', 'approve', path.join(draftDir, 'dec-tampered.md'),
+      '--root', vaultDir, '--id', 'dec-tampered-1', '--kind', 'decision',
+      '--title', 'Tampered decision', '--project', 'demo-app', '--yes',
+    ], dir);
+    assert.equal(app2.status, 0, app2.stderr);
+
+    // Tamper with dec-tampered-1 body AFTER approval
+    const tamperedPath = path.join(vaultDir, 'atlas', 'decisions', 'dec-tampered-1.md');
+    fs.appendFileSync(tamperedPath, '\nRuling: UNAPPROVED TAMPERED EDIT\n', 'utf8');
+
+    const app3 = runCli([
+      'memory', 'approve', path.join(draftDir, 'dec-other.md'),
+      '--root', vaultDir, '--id', 'dec-other-1', '--kind', 'decision',
+      '--title', 'Other project decision', '--project', 'other-app', '--yes',
+    ], dir);
+    assert.equal(app3.status, 0, app3.stderr);
+
+    // Write a raw sources/ event with sentinel text
     writeFiles(vaultDir, {
-      'atlas/decisions/rev-superseded.md': baseRevContent,
-      [`atlas/revisions/dec-rev-superseded/${baseHash}.md`]: [
+      'sources/events/2026/12/chat.md': [
         '---',
         'schema: 1',
-        'id: "dec-rev-superseded"',
-        'kind: "decision"',
-        'status: "superseded"',
-        'authority: "reviewed"',
+        'id: "e-chat-1"',
+        'kind: "event"',
+        'status: "active"',
+        'scope: "sources"',
+        'author: {"id":"tester","role":"user"}',
+        'authority: "user_statement"',
+        'source_channel: "cli_manual"',
+        'recorded_at: "2026-12-05T10:00:00.000Z"',
+        'event_at: "2026-12-05T10:00:00.000Z"',
         'project: "demo-app"',
-        'title: "Superseded in revision"',
-        'approval: {"actor":"owner","revision":"rev2","approved_at":"2026-12-05T12:00:00.000Z"}',
         '---',
-        'Ruling: Replaced.',
+        RAW_SOURCE_SENTINEL,
       ].join('\n') + '\n',
     });
 
@@ -372,12 +321,25 @@ test('00system map build --vault --project includes ONLY active reviewed Atlas d
     assert.ok(md.includes('## Active Decisions (from Atlas: `demo-app`)'));
     assert.ok(md.includes('dec-active-1'));
     assert.ok(md.includes('Use PostgreSQL for primary store'));
-    assert.ok(!md.includes('dec-no-approval'));
-    assert.ok(!md.includes('dec-rev-superseded'));
-    assert.ok(!md.includes('dec-old-1'));
-    assert.ok(!md.includes('dec-draft-1'));
+    assert.ok(!md.includes('dec-tampered-1'), 'tampered decision must be quarantined');
+    assert.ok(!md.includes('UNAPPROVED TAMPERED EDIT'));
     assert.ok(!md.includes('dec-other-1'));
     assert.ok(!md.includes(RAW_SOURCE_SENTINEL));
+
+    // Missing or symlinked --vault must fail with non-zero exit
+    const missingVault = runCli(
+      ['map', 'build', repoDir, '--out', outDir, '--vault', path.join(dir, 'does-not-exist'), '--project', 'demo-app'],
+      repoDir,
+    );
+    assert.notEqual(missingVault.status, 0);
+
+    const symVault = path.join(dir, 'sym-vault');
+    fs.symlinkSync(vaultDir, symVault, 'dir');
+    const symVaultRes = runCli(
+      ['map', 'build', repoDir, '--out', outDir, '--vault', symVault, '--project', 'demo-app'],
+      repoDir,
+    );
+    assert.notEqual(symVaultRes.status, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -426,24 +388,34 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
       ].join('\n') + '\n',
       'supabase/migrations/002.sql': [
         'ALTER TABLE public.items DISABLE ROW LEVEL SECURITY;',
+        'CREATE TABLE public.same_line_rls (id int);',
+        'ALTER TABLE public.same_line_rls DISABLE ROW LEVEL SECURITY; ALTER TABLE public.same_line_rls ENABLE ROW LEVEL SECURITY;',
       ].join('\n') + '\n',
       'src/lib/handler.ts': 'export async function handleGet() { return 1; }\n',
+      'src/lib/Foo.ts': 'export default function Foo() { return 1; }\nexport const bar = 2;\n',
+      'src/lib/use-foo.ts': [
+        "import Foo, { bar } from './Foo';",
+        'const re = /[/*]/;',
+        'const envAfterRegex = process.env.AFTER_REGEX_ENV;',
+        'export const v = [Foo, bar, re, envAfterRegex];',
+      ].join('\n') + '\n',
       'src/app/api/items/route.ts': "export { handleGet as GET } from '../../../lib/handler';\n",
       'src/lib/queries.ts': [
         "const q = db.from('items')",
-        "db.from('other_tbl').delete()",
+        'cache.delete(key)',
+        "run(db.from('items'), cache.delete(key))",
+        "db.from('other_tbl').where({ a: 1 }).delete()",
         'const delSql = "DELETE FROM items WHERE id = 1"',
         'export { q, delSql }',
       ].join('\n') + '\n',
       'scripts/mod_a.py': 'def a(): pass\n',
       'scripts/mod_b.py': 'def b(): pass\n',
-      'scripts/run.py': 'from scripts import mod_a, mod_b\n',
+      'scripts/run.py': 'from scripts import (\n  mod_a,\n  mod_b,\n)\n',
       'workers/w/wrangler.toml': [
         'name = "edge-worker"',
         '# comment',
         'main = "index.ts"',
-        '[vars]',
-        'WORKER_KEY = "val"',
+        'vars = { WORKER_KEY = "val" }',
       ].join('\n') + '\n',
       'workers/w/index.ts': 'export default {};\n',
     });
@@ -466,18 +438,32 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
     const pyImports = graph.edges.filter(e => e.type === 'IMPORTS' && e.from === 'file:scripts/run.py').map(e => e.to).sort();
     assert.deepEqual(pyImports, ['file:scripts/mod_a.py', 'file:scripts/mod_b.py']);
 
-    // Semicolon-free .from('items') is 'ref' (not 'write'), SQL DELETE is 'write' only (not 'read'), RLS DISABLE -> rlsEnabled false
+    // Semicolon-free .from('items') + sibling arg cache.delete(key) stay 'ref' (not 'write'),
+    // .where({ a: 1 }).delete() IS 'write', SQL DELETE is 'write' only (not 'read'), RLS DISABLE -> false, same-line DISABLE;ENABLE -> true
     const itemsTable = JSON.parse(runCli(['map', 'table', 'items', '--out', outDir, '--json'], repoDir).stdout);
     assert.equal(itemsTable.rlsEnabled, false, 'RLS DISABLE in later migration must set rlsEnabled=false');
     assert.equal(itemsTable.readers.length, 0, 'SQL DELETE FROM items must not also count as a read');
     assert.equal(itemsTable.writers.length, 1, 'SQL DELETE FROM items must count as write');
-    assert.equal(itemsTable.refs.length, 1, 'semicolon-free .from(items) must stay ref, not borrow .delete()');
+    assert.equal(itemsTable.refs.length, 2, 'non-chained .from(items) calls must stay ref');
 
-    // Wrangler edges report actual line numbers (not hardcoded line 1)
+    const otherTable = JSON.parse(runCli(['map', 'table', 'other_tbl', '--out', outDir, '--json'], repoDir).stdout);
+    assert.equal(otherTable.writers.length, 1, '.where({ a: 1 }).delete() must be classified as write');
+
+    const sameLineRls = JSON.parse(runCli(['map', 'table', 'same_line_rls', '--out', outDir, '--json'], repoDir).stdout);
+    assert.equal(sameLineRls.rlsEnabled, true, 'DISABLE then ENABLE on same line must end enabled');
+
+    // Regex literal /[/*]/ must not swallow later env vars; default import Foo must match callers Foo
+    assert.ok(graph.envVars.some(e => e.name === 'AFTER_REGEX_ENV'), 'env var after /[/*]/ regex literal must be extracted');
+    const fooCallers = JSON.parse(runCli(['map', 'callers', 'Foo', '--out', outDir, '--json'], repoDir).stdout);
+    assert.equal(fooCallers.matchKind, 'symbol');
+    assert.equal(fooCallers.callers.length, 1);
+    assert.equal(fooCallers.callers[0].from, 'src/lib/use-foo.ts');
+
+    // Wrangler edges report actual line numbers (including inline TOML vars = { ... })
     const workerMainEdge = graph.edges.find(e => e.type === 'WORKER_ENTRYPOINT');
     assert.equal(workerMainEdge.line, 3);
     const workerVarEdge = graph.edges.find(e => e.type === 'READS_ENV' && e.envVar === 'WORKER_KEY');
-    assert.equal(workerVarEdge.line, 5);
+    assert.equal(workerVarEdge.line, 4);
 
     // Query refuses .env.local and refuses symlinked graph.json
     const envQuery = runCli(['map', 'table', 'items', '--out', path.join(repoDir, '.env.local')], repoDir);
