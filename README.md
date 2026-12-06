@@ -87,6 +87,21 @@ On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recal
 00system zero schedule on --time 08:00
 ```
 
+### Build a deterministic codebase map (`00system map`)
+
+```bash
+# Scan a git repo with zero LLM calls and write .00system/map/{GROUND_TRUTH.md,graph.json}
+00system map build [repoPath] [--out <dir>] [--vault <path> --project <slug>]
+
+# Instant local queries against graph.json
+00system map callers <file-or-symbol>
+00system map blast <file> [--depth 1-3]
+00system map table <name>
+00system map status [repoPath]
+```
+
+`00system map` extracts TypeScript/JavaScript imports & exports, Next.js App Router pages & `/api/*` routes, Cloudflare Workers (`wrangler.toml`), Python imports/entrypoints, SQL migrations/RLS policies, and referenced environment variable names (never reading `.env` values). Every edge is tagged `EXTRACTED` with `file:line`, and outputs are stamped with the exact `git rev-parse HEAD` SHA.
+
 ## Coding rules for AI agents
 
 If you run AI agents that write code or open pull requests, [templates/coding.md](templates/coding.md) is a set of rules you can copy into the instructions file they read, such as `AGENTS.md` or `CLAUDE.md` in the repository. It covers isolated branches, independent review before merge, and a hard stop on review and fix loops (8 rounds; change the number to suit).
