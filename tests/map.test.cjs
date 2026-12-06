@@ -321,6 +321,7 @@ test('00system map build --vault --project verifies real Atlas decisions via vau
     assert.ok(md.includes('## Active Decisions (from Atlas: `demo-app`)'));
     assert.ok(md.includes('dec-active-1'));
     assert.ok(md.includes('Use PostgreSQL for primary store'));
+    assert.ok(md.includes('Ruling: Keep all transactional writes in PostgreSQL with RLS enabled.'), 'Atlas ruling summary must be rendered');
     assert.ok(!md.includes('dec-tampered-1'), 'tampered decision must be quarantined');
     assert.ok(!md.includes('UNAPPROVED TAMPERED EDIT'));
     assert.ok(!md.includes('dec-other-1'));
@@ -394,17 +395,19 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
       'src/lib/handler.ts': 'export async function handleGet() { return 1; }\n',
       'src/lib/Foo.ts': 'export default function Foo() { return 1; }\nexport const bar = 2;\n',
       'src/lib/use-foo.ts': [
-        "import Foo, { bar } from './Foo';",
+        "import RenamedFoo, { bar } from './Foo';",
         'const re = /[/*]/;',
         'const envAfterRegex = process.env.AFTER_REGEX_ENV;',
-        'export const v = [Foo, bar, re, envAfterRegex];',
+        'let n = 1; const q = n++ / 2; // process.env.COMMENT_AFTER_POSTFIX_DIV',
+        'const envAfterDiv = process.env.AFTER_POSTFIX_DIV;',
+        'export const v = [RenamedFoo, bar, re, envAfterRegex, q, envAfterDiv];',
       ].join('\n') + '\n',
       'src/app/api/items/route.ts': "export { handleGet as GET } from '../../../lib/handler';\n",
       'src/lib/queries.ts': [
         "const q = db.from('items')",
         'cache.delete(key)',
         "run(db.from('items'), cache.delete(key))",
-        "db.from('other_tbl').where({ a: 1 }).delete()",
+        "db.from('other_tbl').where({ a: 1 }).filter(/foo)/).delete()",
         'const delSql = "DELETE FROM items WHERE id = 1"',
         'export { q, delSql }',
       ].join('\n') + '\n',
@@ -416,6 +419,8 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
         '# comment',
         'main = "index.ts"',
         'vars = { WORKER_KEY = "val" }',
+        '[env.prod.vars]',
+        'WORKER_KEY = "override"',
       ].join('\n') + '\n',
       'workers/w/index.ts': 'export default {};\n',
     });
@@ -452,8 +457,10 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
     const sameLineRls = JSON.parse(runCli(['map', 'table', 'same_line_rls', '--out', outDir, '--json'], repoDir).stdout);
     assert.equal(sameLineRls.rlsEnabled, true, 'DISABLE then ENABLE on same line must end enabled');
 
-    // Regex literal /[/*]/ must not swallow later env vars; default import Foo must match callers Foo
+    // Regex literal /[/*]/ and postfix ++ / must work cleanly; renamed default import matches callers Foo
     assert.ok(graph.envVars.some(e => e.name === 'AFTER_REGEX_ENV'), 'env var after /[/*]/ regex literal must be extracted');
+    assert.ok(graph.envVars.some(e => e.name === 'AFTER_POSTFIX_DIV'), 'env var after n++ / 2 must be extracted');
+    assert.ok(!graph.envVars.some(e => e.name === 'COMMENT_AFTER_POSTFIX_DIV'), 'comment after n++ / 2 must be stripped');
     const fooCallers = JSON.parse(runCli(['map', 'callers', 'Foo', '--out', outDir, '--json'], repoDir).stdout);
     assert.equal(fooCallers.matchKind, 'symbol');
     assert.equal(fooCallers.callers.length, 1);
