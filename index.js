@@ -37,8 +37,9 @@ Usage:
   00system gateway <command> [options]   Read-only remote MCP gateway
   00system zero   <command> [options]    Household manager, daily rounds, doctor & OS schedule
   00system lab    <command> [options]    Disposable offline quarantine lab
+  00system map    <command> [options]    Deterministic codebase ground-truth & knowledge graph
 
-Run \`00system memory --help\`, \`00system zero --help\`, or \`00system lab --help\` for subcommands.
+Run \`00system memory --help\`, \`00system zero --help\`, \`00system lab --help\`, or \`00system map --help\` for subcommands.
 `;
 
 async function run() {
@@ -97,6 +98,11 @@ async function run() {
   }
   if (command === 'lab') {
     const { main } = require('./lib/lab/cli');
+    await main(args);
+    return;
+  }
+  if (command === 'map') {
+    const { main } = require('./lib/map/cli');
     await main(args);
     return;
   }
