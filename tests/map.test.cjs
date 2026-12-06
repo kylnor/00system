@@ -394,6 +394,7 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
       ].join('\n') + '\n',
       'src/lib/handler.ts': 'export async function handleGet() { return 1; }\n',
       'src/lib/Foo.ts': 'export default function Foo() { return 1; }\nexport const bar = 2;\n',
+      'src/lib/reexport-foo.ts': "export { default } from './Foo';\n",
       'src/lib/use-foo.ts': [
         "import RenamedFoo, { bar } from './Foo';",
         'const re = /[/*]/;',
@@ -423,6 +424,22 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
         'WORKER_KEY = "override"',
       ].join('\n') + '\n',
       'workers/w/index.ts': 'export default {};\n',
+      'workers/j/wrangler.jsonc': [
+        '{',
+        '  // "vars": { "JSON_API_URL": "commented" }',
+        '  "name": "json-worker",',
+        '  "main": "index.ts",',
+        '  "env": {',
+        '    "prod": {',
+        '      "vars": { "JSON_API_URL": "override" }',
+        '    }',
+        '  },',
+        '  "vars": {',
+        '    "JSON_API_URL": "root"',
+        '  }',
+        '}',
+      ].join('\n') + '\n',
+      'workers/j/index.ts': 'export default {};\n',
     });
 
     // Symlinked directory pointing outside repo must be skipped
@@ -463,14 +480,15 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
     assert.ok(!graph.envVars.some(e => e.name === 'COMMENT_AFTER_POSTFIX_DIV'), 'comment after n++ / 2 must be stripped');
     const fooCallers = JSON.parse(runCli(['map', 'callers', 'Foo', '--out', outDir, '--json'], repoDir).stdout);
     assert.equal(fooCallers.matchKind, 'symbol');
-    assert.equal(fooCallers.callers.length, 1);
-    assert.equal(fooCallers.callers[0].from, 'src/lib/use-foo.ts');
+    assert.deepEqual(fooCallers.callers.map(c => c.from), ['src/lib/reexport-foo.ts', 'src/lib/use-foo.ts']);
 
-    // Wrangler edges report actual line numbers (including inline TOML vars = { ... })
-    const workerMainEdge = graph.edges.find(e => e.type === 'WORKER_ENTRYPOINT');
+    // Wrangler edges report actual line numbers (including inline TOML vars = { ... } and JSONC depth-1 vars after env)
+    const workerMainEdge = graph.edges.find(e => e.type === 'WORKER_ENTRYPOINT' && e.from === 'worker:edge-worker');
     assert.equal(workerMainEdge.line, 3);
     const workerVarEdge = graph.edges.find(e => e.type === 'READS_ENV' && e.envVar === 'WORKER_KEY');
     assert.equal(workerVarEdge.line, 4);
+    const jsonVarEdge = graph.edges.find(e => e.type === 'READS_ENV' && e.envVar === 'JSON_API_URL');
+    assert.equal(jsonVarEdge.line, 11);
 
     // Query refuses .env.local and refuses symlinked graph.json
     const envQuery = runCli(['map', 'table', 'items', '--out', path.join(repoDir, '.env.local')], repoDir);
