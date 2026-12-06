@@ -93,6 +93,12 @@ If you run AI agents that write code or open pull requests, [templates/coding.md
 
 00system does not install, apply, or enforce these rules. Skip this if you do not write code.
 
+## Mission Control for parallel threads
+
+If you run several AI coding threads at once, [templates/mission-control.md](templates/mission-control.md) is a starter prompt for a pinned Chief of Staff thread. Ping it on demand (or on a light schedule) to sweep active threads, unstick hung runs, settle finished work, and report back in three buckets: **Needs you**, **Ready to ship / settle**, and **Stuck**. It works with any single model subscription you already have, with an optional note for multi-provider setups.
+
+00system does not install, apply, or enforce this workflow. Skip this if you work in one thread at a time.
+
 ## Three tools, one small repo
 
 1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, session-log import (`sweep`), append-only reviewed decisions (`approve`), and verified `backup`/`restore`.
