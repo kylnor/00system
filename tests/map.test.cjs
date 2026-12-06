@@ -435,6 +435,8 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
         '    }',
         '  },',
         '  "vars": {',
+        '    /* "JSON_API_URL": "block-commented" */',
+        '    "NESTED_OBJ": { "JSON_API_URL": "nested" },',
         '    "JSON_API_URL": "root"',
         '  }',
         '}',
@@ -488,7 +490,7 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
     const workerVarEdge = graph.edges.find(e => e.type === 'READS_ENV' && e.envVar === 'WORKER_KEY');
     assert.equal(workerVarEdge.line, 4);
     const jsonVarEdge = graph.edges.find(e => e.type === 'READS_ENV' && e.envVar === 'JSON_API_URL');
-    assert.equal(jsonVarEdge.line, 11);
+    assert.equal(jsonVarEdge.line, 13);
 
     // Query refuses .env.local and refuses symlinked graph.json
     const envQuery = runCli(['map', 'table', 'items', '--out', path.join(repoDir, '.env.local')], repoDir);
