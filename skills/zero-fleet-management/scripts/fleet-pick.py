@@ -57,8 +57,8 @@ def load_config(config_path):
             raise ValueError(f"Host entry at index {idx} is missing a valid 'name'.")
         if os_name not in ("linux", "macos"):
             raise ValueError(f"Host '{name}' has unsupported os '{os_name}' (expected 'linux' or 'macos').")
-        if not isinstance(cores, (int, float)) or cores <= 0:
-            raise ValueError(f"Host '{name}' must specify positive numeric 'cores'.")
+        if isinstance(cores, bool) or not isinstance(cores, (int, float)) or int(cores) < 1:
+            raise ValueError(f"Host '{name}' must specify numeric 'cores' >= 1.")
 
         ssh_target = raw.get("ssh")
         if ssh_target is not None and (not isinstance(ssh_target, str) or not ssh_target.strip()):

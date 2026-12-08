@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Read-only-first nightly maintenance evaluator and runner for 00system Zero.
+"""Read-only-first nightly maintenance planner for 00system Zero.
 
 Default behavior is strictly read-only: it probes hosts, validates distro support,
 classifies NVIDIA GPU errors without discarding output, checks quiet gates, and emits
-zero mutations. Package upgrades (--apply-upgrades) and reboots (--allow-reboot)
-require separate, explicit opt-in flags and apply only to explicitly identified
+zero mutations. This script is a planner only (it never executes upgrades or reboots
+directly); package upgrades (--apply-upgrades) and reboots (--allow-reboot) require
+separate, explicit opt-in flags to include planned commands for explicitly identified
 Debian/Ubuntu servers that pass the quiet gate.
 
 Usage:
-  fleet-maint.py                        # read-only audit (no mutations emitted)
+  fleet-maint.py                        # read-only audit (no mutations planned)
   fleet-maint.py --json                 # machine-readable JSON plan/report
-  fleet-maint.py --apply-upgrades       # opt-in Debian/Ubuntu apt-get upgrade (no reboot)
-  fleet-maint.py --allow-reboot         # opt-in staggered reboot if strictly required
-  fleet-maint.py --apply-upgrades --allow-reboot  # both opt-ins enabled
+  fleet-maint.py --apply-upgrades       # plan opt-in Debian/Ubuntu apt-get upgrade (no reboot)
+  fleet-maint.py --allow-reboot         # plan opt-in staggered reboot if strictly required
+  fleet-maint.py --apply-upgrades --allow-reboot  # plan both opt-ins
 """
 import argparse
 import json
@@ -57,8 +58,8 @@ def load_config(config_path):
             raise ValueError(f"Host entry at index {idx} is missing a valid 'name'.")
         if os_name not in ("linux", "macos"):
             raise ValueError(f"Host '{name}' has unsupported os '{os_name}' (expected 'linux' or 'macos').")
-        if not isinstance(cores, (int, float)) or cores <= 0:
-            raise ValueError(f"Host '{name}' must specify positive numeric 'cores'.")
+        if isinstance(cores, bool) or not isinstance(cores, (int, float)) or int(cores) < 1:
+            raise ValueError(f"Host '{name}' must specify numeric 'cores' >= 1.")
         ssh_target = raw.get("ssh")
         if ssh_target is not None and (not isinstance(ssh_target, str) or not ssh_target.strip()):
             raise ValueError(f"Host '{name}' has invalid 'ssh' target.")
@@ -148,13 +149,29 @@ def probe_linux_host(host, ci_processes, timeout_s):
 
 def probe_macos_host(host, timeout_s):
     script = (
+        'export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; '
         'echo "MACOS_VER=$(sw_vers -productVersion)"; '
-        'sw=$(softwareupdate -l 2>&1 | grep -E "^\\s*\\*|Label:" || true); '
-        'printf "SOFTWAREUPDATE=%s\\n" "$(printf "%s" "$sw" | tr "\\n" ";" | cut -c1-300)"; '
+        'sw_out=$(softwareupdate -l 2>&1); sw_rc=$?; '
+        'echo "SW_RC=$sw_rc"; '
+        'if [ "$sw_rc" -eq 0 ]; then '
+        '  sw=$(printf "%s\\n" "$sw_out" | grep -E "^\\s*\\*|Label:" || true); '
+        '  printf "SOFTWAREUPDATE=%s\\n" "$(printf "%s" "$sw" | tr "\\n" ";" | cut -c1-300)"; '
+        'else '
+        '  printf "SW_ERR=%s\\n" "$(printf "%s" "$sw_out" | tr "\\n" " " | cut -c1-300)"; '
+        'fi; '
         'if command -v brew >/dev/null 2>&1; then '
-        '  bo=$(brew outdated --quiet 2>/dev/null | tr "\\n" "," | sed "s/,$//"); '
-        '  echo "BREW_OUTDATED=$bo"; '
-        'else echo "BREW_OUTDATED="; fi'
+        '  echo "BREW_PRESENT=yes"; '
+        '  bo_out=$(brew outdated --quiet 2>&1); bo_rc=$?; '
+        '  echo "BREW_RC=$bo_rc"; '
+        '  if [ "$bo_rc" -eq 0 ]; then '
+        '    bo=$(printf "%s\\n" "$bo_out" | tr "\\n" "," | sed "s/,$//"); '
+        '    echo "BREW_OUTDATED=$bo"; '
+        '  else '
+        '    printf "BREW_ERR=%s\\n" "$(printf "%s" "$bo_out" | tr "\\n" " " | cut -c1-300)"; '
+        '  fi; '
+        'else '
+        '  echo "BREW_PRESENT=no"; echo "BREW_RC=0"; echo "BREW_OUTDATED="; '
+        'fi'
     )
     res = _run_ssh(host["ssh"], script, timeout_s)
     if res.returncode != 0:
@@ -169,7 +186,12 @@ def probe_macos_host(host, timeout_s):
     return {
         "reachable": True,
         "macos_version": kv.get("MACOS_VER", "unknown"),
+        "softwareupdate_rc": int(kv.get("SW_RC", "0")),
+        "softwareupdate_error": kv.get("SW_ERR", ""),
         "softwareupdate_pending": sw_items,
+        "brew_present": kv.get("BREW_PRESENT", "yes") == "yes",
+        "brew_rc": int(kv.get("BREW_RC", "0")),
+        "brew_error": kv.get("BREW_ERR", ""),
         "brew_outdated": brew_items,
     }
 
@@ -195,9 +217,29 @@ def evaluate_host(host, probe, apply_upgrades, allow_reboot):
     if host["os"] == "macos":
         sw = probe.get("softwareupdate_pending") or []
         brew = probe.get("brew_outdated") or []
+        sw_rc = int(probe.get("softwareupdate_rc", 0))
+        sw_err = (probe.get("softwareupdate_error") or "").strip()
+        brew_present = bool(probe.get("brew_present", True))
+        brew_rc = int(probe.get("brew_rc", 0))
+        brew_err = (probe.get("brew_error") or "").strip()
+
         report["macos_version"] = probe.get("macos_version", "unknown")
         report["softwareupdate_pending"] = sw
         report["brew_outdated"] = brew
+        report["brew_present"] = brew_present
+
+        if sw_rc != 0:
+            report["status"] = "needs_input"
+            report["needs_input"] = True
+            report["notes"].append(
+                f"softwareupdate check failed (exit {sw_rc}): {sw_err or 'unknown error'}"
+            )
+        if brew_present and brew_rc != 0:
+            report["status"] = "needs_input"
+            report["needs_input"] = True
+            report["notes"].append(
+                f"brew outdated check failed (exit {brew_rc}): {brew_err or 'unknown error'}"
+            )
         if sw or brew:
             report["status"] = "needs_input"
             report["needs_input"] = True
@@ -205,8 +247,11 @@ def evaluate_host(host, probe, apply_upgrades, allow_reboot):
                 report["notes"].append(f"macOS updates waiting: {', '.join(sw)}")
             if brew:
                 report["notes"].append(f"brew outdated: {', '.join(brew)}")
-        else:
-            report["notes"].append("up to date (read-only watch)")
+        elif not report["needs_input"]:
+            if not brew_present:
+                report["notes"].append("up to date (read-only watch; brew not installed)")
+            else:
+                report["notes"].append("up to date (read-only watch)")
         # Hard rule: Macs NEVER get automated upgrades or reboots.
         return report
 
@@ -253,7 +298,13 @@ def evaluate_host(host, probe, apply_upgrades, allow_reboot):
 
     reboot_required = bool(probe.get("reboot_required", False))
     reboot_reason = None
-    if reboot_required:
+    if gpu_state == "error_investigate":
+        # Hard rule: never plan a reboot while an unknown GPU error requires investigation.
+        if reboot_required:
+            report["notes"].append(
+                "reboot-required present, but reboot blocked while GPU error requires investigation"
+            )
+    elif reboot_required:
         reboot_reason = "/var/run/reboot-required"
     elif gpu_state == "driver_mismatch":
         reboot_reason = "nvidia-smi driver/library version mismatch"
@@ -294,7 +345,7 @@ def order_hosts_staggered(hosts):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Read-only-first nightly fleet maintenance evaluator for 00system Zero."
+        description="Read-only-first nightly fleet maintenance planner for 00system Zero (emits plans; does not execute mutations)."
     )
     ap.add_argument(
         "--config",
@@ -304,12 +355,12 @@ def main(argv=None):
     ap.add_argument(
         "--apply-upgrades",
         action="store_true",
-        help="Opt-in: authorize safe Debian/Ubuntu apt-get upgrade on quiet hosts (never dist-upgrade).",
+        help="Opt-in: include safe Debian/Ubuntu apt-get upgrade commands in the emitted plan (never dist-upgrade).",
     )
     ap.add_argument(
         "--allow-reboot",
         action="store_true",
-        help="Opt-in: separately authorize staggered reboot on Debian/Ubuntu only when /var/run/reboot-required or explicit NVIDIA driver/library mismatch exists.",
+        help="Opt-in: include staggered reboot commands in the emitted plan for Debian/Ubuntu hosts only when /var/run/reboot-required or explicit NVIDIA driver/library mismatch exists.",
     )
     ap.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     ap.add_argument("--timeout", type=int, default=3, help="SSH connect timeout in seconds (default: 3)")
@@ -366,10 +417,13 @@ def main(argv=None):
         print(json.dumps(payload, indent=2))
         return 0
 
-    print(f"Mode: {mode} (mutations planned: {total_mutations})")
+    print(f"Mode: {mode} (mutations planned: {total_mutations}; planner only)")
     for r in reports:
         note_str = "; ".join(r["notes"]) if r["notes"] else "-"
         print(f"- {r['name']} ({r['os']}): {r['status']} | {note_str}")
+        for m in r["mutations"]:
+            reason = f" ({m['reason']})" if m.get("reason") else ""
+            print(f"    plan [{m['action']}]{reason}: {m['command']}")
     if needs_input_hosts:
         print(f"Needs input: {', '.join(needs_input_hosts)}")
     return 0

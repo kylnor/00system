@@ -59,6 +59,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=3 <host> '
 
 ```bash
 ssh -o BatchMode=yes -o ConnectTimeout=3 <host> '
+  export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
   echo "OS=macOS $(sw_vers -productVersion) ($(uname -m))"
   echo "CORES=$(sysctl -n hw.ncpu)"
   echo "LOAD=$(sysctl -n vm.loadavg | awk "{print \$2, \$3, \$4}")"
@@ -109,7 +110,7 @@ When Docker containers bind explicit Tailscale IPs (e.g., `100.64.x.y:port`), a 
 For headless Linux worker nodes that join T3 Code as Linked Environments:
 
 1. Run `t3 serve` bound strictly to loopback (`127.0.0.1:<port>`) under a supervised `systemd` unit.
-2. Expose it privately over your tailnet with `tailscale serve --bg https / http://127.0.0.1:<port>`.
+2. Expose it privately over your tailnet with `tailscale serve --bg http://127.0.0.1:<port>`.
 3. Verify `tailscale serve status` shows HTTPS forwarding to loopback only (never Funnel / public internet).
 4. Pair from T3 Code using `t3_environment_link` (never paste pairing codes into chat).
 
@@ -151,9 +152,9 @@ python3 scripts/fleet-pick.py --json
 
 ## 4. Standing Nightly Maintenance & Update Watch
 
-Full runbook, quiet-gate commands, and verification checklist live in [references/nightly-maintenance.md](references/nightly-maintenance.md), and the reference runner lives in [scripts/fleet-maint.py](scripts/fleet-maint.py).
+Full runbook, quiet-gate commands, and verification checklist live in [references/nightly-maintenance.md](references/nightly-maintenance.md), and the reference planner lives in [scripts/fleet-maint.py](scripts/fleet-maint.py).
 
-- **Read-only by default:** First run and default execution (`python3 scripts/fleet-maint.py`) are strictly read-only and emit zero mutations. Package upgrades (`--apply-upgrades`) and reboots (`--allow-reboot`) require separate, explicit owner authorization.
+- **Read-only by default (planner only):** `scripts/fleet-maint.py` probes hosts and emits a maintenance plan without executing upgrades or reboots directly. Default execution (`python3 scripts/fleet-maint.py`) is strictly read-only and plans zero mutations. Including package upgrades (`--apply-upgrades`) or reboots (`--allow-reboot`) in the plan requires separate, explicit owner authorization.
 
 ### Linux servers (distro-gated, quiet-gated, staggered)
 

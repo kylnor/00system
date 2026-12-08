@@ -26,11 +26,12 @@ function runFleetPick(args) {
   });
 }
 
-function runFleetMaint(args) {
+function runFleetMaint(args, opts = {}) {
   return spawnSync('python3', [FLEET_MAINT, ...args], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     timeout: 15_000,
+    ...opts,
   });
 }
 
@@ -151,7 +152,7 @@ test('fleet-pick.py routes around hub penalty, CI jobs, load/RAM limits, OS filt
     assert.equal(rMissing.status, 1);
     assert.match(rMissing.stderr, /Fleet config not found/);
 
-    // 7. Rejects unsafe process names in ci_processes.
+    // 7. Rejects unsafe process names in ci_processes and fractional cores < 1.
     const badCfg = path.join(tmp, 'bad.json');
     fs.writeFileSync(badCfg, JSON.stringify({
       ci_processes: ['Runner.Worker; rm -rf /'],
@@ -160,6 +161,14 @@ test('fleet-pick.py routes around hub penalty, CI jobs, load/RAM limits, OS filt
     const rBad = runFleetPick(['--config', badCfg]);
     assert.equal(rBad.status, 1);
     assert.match(rBad.stderr, /Invalid 'ci_processes'/);
+
+    const badCoresCfg = path.join(tmp, 'bad-cores.json');
+    fs.writeFileSync(badCoresCfg, JSON.stringify({
+      hosts: [{ name: 'hub', os: 'linux', ssh: null, cores: 0.5 }],
+    }));
+    const rBadCores = runFleetPick(['--config', badCoresCfg]);
+    assert.equal(rBadCores.status, 1);
+    assert.match(rBadCores.stderr, /cores/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -201,14 +210,14 @@ test('fleet-maint.py defaults to read-only, gates apt to Debian/Ubuntu, classifi
         reboot_required: true,
         gpu_present: false,
       },
-      // Ubuntu host with generic NVIDIA error (must investigate, NEVER trigger reboot)
+      // Ubuntu host with generic NVIDIA error AND reboot_required: true (must investigate, NEVER plan reboot)
       'gpu-err-worker': {
         reachable: true,
         os_id: 'ubuntu',
         os_id_like: 'debian',
         load1: 0.5,
         ci_busy: 0,
-        reboot_required: false,
+        reboot_required: true,
         gpu_present: true,
         gpu_rc: 9,
         gpu_output: "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.",
@@ -283,8 +292,70 @@ test('fleet-maint.py defaults to read-only, gates apt to Debian/Ubuntu, classifi
     assert.deepEqual(bByName.hub.mutations.map(m => m.action), ['apt_upgrade', 'reboot']);
     assert.deepEqual(bByName['gpu-err-worker'].mutations.map(m => m.action), ['apt_upgrade']);
     assert.equal(bByName['gpu-err-worker'].needs_input, true);
+    assert.ok(
+      bByName['gpu-err-worker'].notes.some(n => /reboot blocked while GPU error requires investigation/.test(n)),
+      'gpu-err-worker should note reboot was blocked while GPU error requires investigation'
+    );
     assert.deepEqual(bByName['arch-worker'].mutations, []);
     assert.deepEqual(bByName['mac-laptop'].mutations, []);
+
+    // 4. Text output prints planned commands and clearly labels planner-only behavior.
+    const rText = runFleetMaint([
+      '--config', cfgPath,
+      '--probe-fixture', fixturePath,
+      '--apply-upgrades',
+      '--allow-reboot',
+    ]);
+    assert.equal(rText.status, 0, rText.stderr);
+    assert.match(rText.stdout, /planner only/);
+    assert.match(rText.stdout, /plan \[apt_upgrade\]: sudo apt-get update/);
+    assert.match(rText.stdout, /plan \[reboot\] \(\/var\/run\/reboot-required\): sudo systemctl reboot/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('fleet-maint.py macOS probe reports outdated brew packages and non-zero probe failures instead of false all-clear', () => {
+  const tmp = tempDir('00system-fleet-mac-probe-');
+  try {
+    const cfgPath = path.join(tmp, 'mac.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      hosts: [{ name: 'mac-local', os: 'macos', ssh: null, cores: 10, hub: false, ci_host: false }],
+    }));
+
+    const binOk = path.join(tmp, 'bin-ok');
+    fs.mkdirSync(binOk);
+    fs.writeFileSync(path.join(binOk, 'sw_vers'), '#!/bin/sh\necho 15.4\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binOk, 'softwareupdate'), '#!/bin/sh\necho "No new software available."\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binOk, 'brew'), '#!/bin/sh\nprintf "git\\nnode\\n"\nexit 0\n', { mode: 0o755 });
+
+    const rOk = runFleetMaint(['--config', cfgPath, '--json'], {
+      env: { ...process.env, PATH: `${binOk}:${process.env.PATH}` },
+    });
+    assert.equal(rOk.status, 0, rOk.stderr);
+    const jOk = JSON.parse(rOk.stdout);
+    const macOk = jOk.hosts[0];
+    assert.equal(macOk.status, 'needs_input');
+    assert.equal(macOk.needs_input, true);
+    assert.deepEqual(macOk.brew_outdated, ['git', 'node']);
+    assert.deepEqual(macOk.mutations, []);
+
+    const binFail = path.join(tmp, 'bin-fail');
+    fs.mkdirSync(binFail);
+    fs.writeFileSync(path.join(binFail, 'sw_vers'), '#!/bin/sh\necho 15.4\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binFail, 'softwareupdate'), '#!/bin/sh\necho "network timeout" >&2\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binFail, 'brew'), '#!/bin/sh\necho "brew db locked" >&2\nexit 2\n', { mode: 0o755 });
+
+    const rFail = runFleetMaint(['--config', cfgPath, '--json'], {
+      env: { ...process.env, PATH: `${binFail}:${process.env.PATH}` },
+    });
+    assert.equal(rFail.status, 0, rFail.stderr);
+    const jFail = JSON.parse(rFail.stdout);
+    const macFail = jFail.hosts[0];
+    assert.equal(macFail.status, 'needs_input');
+    assert.equal(macFail.needs_input, true);
+    assert.ok(macFail.notes.some(n => /softwareupdate check failed \(exit 1\)/.test(n)));
+    assert.ok(macFail.notes.some(n => /brew outdated check failed \(exit 2\)/.test(n)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

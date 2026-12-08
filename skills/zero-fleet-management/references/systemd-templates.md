@@ -18,8 +18,8 @@ Environment="VITEST_MAX_WORKERS=4"
 Environment="MAKEFLAGS=-j4"
 Environment="NODE_OPTIONS=--max-old-space-size=4096"
 
-# Optional systemd resource guardrails (adjust to host RAM/CPU):
-# CPUQuota=75%
+# Optional systemd resource guardrails (adjust to host RAM/CPU; CPUQuota 100% = 1 core):
+# CPUQuota=400%
 # MemoryHigh=16G
 # MemoryMax=20G
 ```
@@ -116,7 +116,7 @@ systemctl --user status t3code.service --no-pager
 ### Step B: Publish over private Tailscale HTTPS
 
 ```bash
-sudo tailscale serve --bg https / http://127.0.0.1:3773
+sudo tailscale serve --bg http://127.0.0.1:3773
 tailscale serve status
 ```
 

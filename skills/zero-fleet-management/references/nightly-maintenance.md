@@ -1,8 +1,8 @@
 # Standing Nightly Maintenance & Update Watch
 
-Use this runbook (or `scripts/fleet-maint.py`) for scheduled or on-demand nightly fleet maintenance.
+Use this runbook (and the `scripts/fleet-maint.py` planner) for scheduled or on-demand nightly fleet maintenance.
 
-**Read-only by default:** First run and default execution are strictly read-only and emit no package changes or reboots. Package upgrades (`--apply-upgrades`) and reboots (`--allow-reboot`) require separate, explicit owner authorization.
+**Read-only by default:** First run and default execution are strictly read-only and emit no package changes or reboots. `scripts/fleet-maint.py` is a planner only (it does not execute upgrades or reboots directly); `--apply-upgrades` and `--allow-reboot` separately authorize including those commands in the emitted plan for owner/Zero execution.
 
 ---
 
@@ -142,12 +142,23 @@ Macs and laptops are inspected read-only regardless of Linux opt-in flags. If a 
 
 ```bash
 ssh -o BatchMode=yes -o ConnectTimeout=3 <mac-host> '
+  export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
   echo "OS=macOS $(sw_vers -productVersion)"
   echo "--- SOFTWAREUPDATE ---"
-  softwareupdate -l 2>&1 | grep -E "^\s*\*|Label:|No new software available" || true
+  sw_out=$(softwareupdate -l 2>&1)
+  sw_rc=$?
+  echo "SW_RC=$sw_rc"
+  if [ "$sw_rc" -eq 0 ]; then
+    printf "%s\n" "$sw_out" | grep -E "^\s*\*|Label:|No new software available" || true
+  else
+    printf "SW_ERR=%s\n" "$sw_out"
+  fi
   echo "--- BREW_OUTDATED ---"
   if command -v brew >/dev/null 2>&1; then
-    brew outdated --quiet || true
+    bo_out=$(brew outdated --quiet 2>&1)
+    bo_rc=$?
+    echo "BREW_RC=$bo_rc"
+    printf "%s\n" "$bo_out"
   else
     echo "brew=missing"
   fi
