@@ -1619,6 +1619,10 @@ test('Antigravity conversations a T3 thread delegated are screened out, and an u
     const recs = records(t.vaultRoot);
     assert.equal(recs.length, 3);
     assert.equal(recs.some(rec => /conv-(spawned|delegated)\./.test(rec.raw)), false);
+    const bySession = new Map(recs.map(rec => [rec.metadata.session_id, rec]));
+    assert.ok(bySession.get('conv-person').metadata.sources.includes('t3-thread-id:thread-person'));
+    assert.ok(bySession.get('conv-parent').metadata.sources.includes('t3-thread-id:thread-parent'));
+    assert.equal(bySession.get('conv-unknown').metadata.sources.some(s => s.startsWith('t3-thread-id:')), false);
     const marked = recs.filter(rec => rec.metadata.sources.includes('origin:unknown'));
     assert.equal(marked.length, 1);
     assert.match(marked[0].raw, /rollout order for conv-unknown\./);
@@ -2234,6 +2238,9 @@ test('an Antigravity conversation is a person only when two reads of the T3 stat
     const marked = recs.filter(rec => rec.metadata.sources.includes('origin:unknown'));
     assert.equal(marked.length, 1);
     assert.ok(marked[0].raw.includes('conv-one'));
+    assert.equal(marked[0].metadata.sources.some(s => s.startsWith('t3-thread-id:')), false);
+    const kept = recs.find(rec => rec.metadata.session_id === 'conv-two');
+    assert.ok(kept && kept.metadata.sources.includes('t3-thread-id:thread-two'));
     // From then on both reads say delegated.
     assert.deepEqual(run(true).origins, { person: 1, delegated: 1 });
   } finally {
@@ -2790,6 +2797,162 @@ test('sweep follow-ups: stale stage cleanup, sameFile inode check, Gemini warnin
     assert.equal(cdxRes.turns.imported, 0);
     assert.deepEqual(cdxRes.skipped, { injected_preamble: 1 });
   } finally {
+    t.done();
+  }
+});
+
+test('Antigravity sweep stamps t3-thread-id only when unambiguously confirmed across both state reads', () => {
+  const t = setup();
+  const { DatabaseSync } = require('node:sqlite');
+  const { close, prepare } = DatabaseSync.prototype;
+  try {
+    const data = path.join(t.base, 't3-data');
+    const source = path.join(data, 'providers', 'antigravity');
+    const state = path.join(data, 'statev2.sqlite');
+    const addConv = (root, name) => writeLines(antigravityFile(root, name), [
+      agInput(0, '2026-08-05T10:00:00Z', `Describe the fixture deployment order for ${name}.`),
+      ...agReply(1, '2026-08-05T10:02:00Z', `The decision is to deploy ${name} in two stages.`),
+    ]);
+
+    const convs = [
+      'conv-uuid',
+      'conv-launch',
+      'conv-dup-same',
+      'conv-max-len',
+      'conv-conflict',
+      'conv-null-tid',
+      'conv-blank-tid',
+      'conv-partial-null',
+      'conv-bad-newline',
+      'conv-ls-tid',
+      'conv-ps-tid',
+      'conv-nul-tid',
+      'conv-blob-tid',
+      'conv-too-long',
+      'conv-secret-tid',
+      'conv-short-secret-tid',
+      'conv-unmapped',
+    ];
+    for (const name of convs) addConv(source, name);
+
+    const standalone = path.join(t.base, 'standalone-ag');
+    addConv(standalone, 'conv-standalone');
+
+    const db = new DatabaseSync(state);
+    db.exec('CREATE TABLE orchestration_v2_projection_subagents (child_thread_id TEXT)');
+    db.exec('CREATE TABLE orchestration_v2_projection_provider_threads (provider TEXT, thread_id TEXT, payload_json TEXT)');
+    const insert = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)');
+    const native = id => JSON.stringify({ nativeThreadRef: { nativeId: id } });
+    const uuidTid = '11111111-2222-4333-8444-555555555555';
+    const launchTid = 'mcp:launch:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const maxLenTid = 't'.repeat(227);
+
+    insert.run('antigravity', uuidTid, native('conv-uuid'));
+    insert.run('antigravity', launchTid, native('conv-launch'));
+    // Two rows agreeing on the same thread_id still resolve unambiguously.
+    insert.run('antigravity', 'thread-dup-same', native('conv-dup-same'));
+    insert.run('antigravity', 'thread-dup-same', native('conv-dup-same'));
+    // Exact schema reference cap (13-char prefix + 227-char id = 240) is stamped.
+    insert.run('antigravity', maxLenTid, native('conv-max-len'));
+    // Conflicting thread_ids for the same native conversation must never guess.
+    insert.run('antigravity', 'thread-conflict-a', native('conv-conflict'));
+    insert.run('antigravity', 'thread-conflict-b', native('conv-conflict'));
+    // Missing / blank / partial-null / malformed / NUL / blob / oversized / credential-like thread_ids are omitted safely without dropping the turn.
+    insert.run('antigravity', null, native('conv-null-tid'));
+    insert.run('antigravity', '   ', native('conv-blank-tid'));
+    insert.run('antigravity', 'thread-partial', native('conv-partial-null'));
+    insert.run('antigravity', null, native('conv-partial-null'));
+    insert.run('antigravity', 'thread-line1\nthread-line2', native('conv-bad-newline'));
+    insert.run('antigravity', 'a\u2028b', native('conv-ls-tid'));
+    insert.run('antigravity', 'a\u2029b', native('conv-ps-tid'));
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('antigravity', 'thread-nul' || char(0) || 'tail', ?)")
+      .run(native('conv-nul-tid'));
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('antigravity', X'61ff62', ?)")
+      .run(native('conv-blob-tid'));
+    insert.run('antigravity', 't'.repeat(228), native('conv-too-long'));
+    insert.run('antigravity', 'password=fixture-not-real-1', native('conv-secret-tid'));
+    insert.run('antigravity', 'password=abcdef', native('conv-short-secret-tid'));
+    // Another provider's mapping does not apply to Antigravity.
+    insert.run('codex', 'thread-wrong-provider', native('conv-unmapped'));
+    db.close();
+
+    const res = sweep(t.vaultRoot, { harness: 'antigravity', source });
+    assert.equal(res.turns.imported, convs.length);
+    assert.deepEqual(res.skipped, {});
+    assert.deepEqual(res.origins, { person: convs.length - 1, unknown: 1 });
+
+    const standaloneRes = sweep(t.vaultRoot, { harness: 'antigravity', source: standalone });
+    assert.equal(standaloneRes.turns.imported, 1);
+    assert.deepEqual(standaloneRes.origins, { person: 1 });
+
+    const bySession = new Map(records(t.vaultRoot).map(rec => [rec.metadata.session_id, rec]));
+    const threadTags = name => bySession.get(name).metadata.sources.filter(s => s.startsWith('t3-thread-id:'));
+
+    assert.deepEqual(threadTags('conv-uuid'), [`t3-thread-id:${uuidTid}`]);
+    assert.deepEqual(threadTags('conv-launch'), [`t3-thread-id:${launchTid}`]);
+    assert.deepEqual(threadTags('conv-dup-same'), ['t3-thread-id:thread-dup-same']);
+    assert.deepEqual(threadTags('conv-max-len'), [`t3-thread-id:${maxLenTid}`]);
+
+    for (const omitted of [
+      'conv-conflict',
+      'conv-null-tid',
+      'conv-blank-tid',
+      'conv-partial-null',
+      'conv-bad-newline',
+      'conv-ls-tid',
+      'conv-ps-tid',
+      'conv-nul-tid',
+      'conv-blob-tid',
+      'conv-too-long',
+      'conv-secret-tid',
+      'conv-short-secret-tid',
+      'conv-unmapped',
+      'conv-standalone',
+    ]) {
+      assert.deepEqual(threadTags(omitted), [], `expected no t3-thread-id for ${omitted}`);
+    }
+    assert.ok(bySession.get('conv-unmapped').metadata.sources.includes('origin:unknown'));
+    assert.equal(bySession.get('conv-standalone').metadata.sources.includes('origin:unknown'), false);
+    assert.doesNotMatch(bySession.get('conv-secret-tid').raw, /fixture-not-real-1/);
+    assert.doesNotMatch(bySession.get('conv-short-secret-tid').raw, /password=abcdef/);
+
+    // If the mapped thread_id changes between discover() and confirm(), omit t3-thread-id rather than guessing.
+    const driftData = path.join(t.base, 't3-drift');
+    const driftSource = path.join(driftData, 'providers', 'antigravity');
+    const driftState = path.join(driftData, 'statev2.sqlite');
+    addConv(driftSource, 'conv-drift');
+    const driftDb = new DatabaseSync(driftState);
+    driftDb.exec('CREATE TABLE orchestration_v2_projection_subagents (child_thread_id TEXT)');
+    driftDb.exec('CREATE TABLE orchestration_v2_projection_provider_threads (provider TEXT, thread_id TEXT, payload_json TEXT)');
+    driftDb.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)')
+      .run('antigravity', 'thread-before', native('conv-drift'));
+    driftDb.close();
+
+    let reads = 0;
+    let pending = false;
+    DatabaseSync.prototype.prepare = function (sql) {
+      if (sql.includes('orchestration_v2_projection_provider_threads')) pending = ++reads === 1;
+      return prepare.call(this, sql);
+    };
+    DatabaseSync.prototype.close = function () {
+      close.call(this);
+      if (!pending) return;
+      pending = false;
+      const writer = new DatabaseSync(driftState);
+      prepare.call(writer, 'UPDATE orchestration_v2_projection_provider_threads SET thread_id = ?').run('thread-after');
+      close.call(writer);
+    };
+    const driftRes = sweep(t.vaultRoot, { harness: 'antigravity', source: driftSource });
+    Object.assign(DatabaseSync.prototype, { close, prepare });
+    assert.equal(reads, 2);
+    assert.deepEqual(driftRes.origins, { person: 1 });
+    assert.equal(driftRes.turns.imported, 1);
+    const driftRec = records(t.vaultRoot).find(rec => rec.metadata.session_id === 'conv-drift');
+    assert.ok(driftRec);
+    assert.equal(driftRec.metadata.sources.some(s => s.startsWith('t3-thread-id:')), false);
+    assert.equal(driftRec.metadata.sources.includes('origin:unknown'), false);
+  } finally {
+    Object.assign(DatabaseSync.prototype, { close, prepare });
     t.done();
   }
 });
