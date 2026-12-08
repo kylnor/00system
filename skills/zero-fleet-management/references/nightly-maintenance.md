@@ -1,16 +1,38 @@
 # Standing Nightly Maintenance & Update Watch
 
-Use this runbook for scheduled or on-demand nightly fleet maintenance. Linux servers and macOS machines follow different safety rules.
+Use this runbook (or `scripts/fleet-maint.py`) for scheduled or on-demand nightly fleet maintenance.
+
+**Read-only by default:** First run and default execution are strictly read-only and emit no package changes or reboots. Package upgrades (`--apply-upgrades`) and reboots (`--allow-reboot`) require separate, explicit owner authorization.
 
 ---
 
-## 1. Linux Servers (Quiet-Gated, Safe, Staggered)
+## 1. Linux Servers (Distro-Gated, Quiet-Gated, Staggered)
 
 Always process **remote worker nodes first** (one at a time) and the **hub node last**. Never upgrade or reboot two hosts concurrently.
 
-### Step 1: Quiet gate
+### Step 1: Identify distribution before choosing any package manager
 
-Before touching a Linux host, verify it is quiet:
+Inspect `/etc/os-release` on every Linux host first:
+
+```bash
+ssh -o BatchMode=yes -o ConnectTimeout=3 <host> '
+  if [ -r /etc/os-release ]; then
+    . /etc/os-release
+    echo "OS_ID=${ID:-unknown}"
+    echo "OS_ID_LIKE=${ID_LIKE:-}"
+  else
+    echo "OS_ID=unknown"
+    echo "OS_ID_LIKE="
+  fi
+'
+```
+
+- **Supported for `apt-get`:** Only hosts explicitly identified as Debian or Ubuntu (`OS_ID` is `debian` or `ubuntu`, or `OS_ID_LIKE` contains `debian` or `ubuntu`).
+- **Unsupported / unknown distributions:** Any non-Debian Linux host (for example, Arch, CachyOS, EndeavourOS, Fedora, RHEL, Alpine, or missing `/etc/os-release`) must report `unsupported` and stop. Never fall through to `apt-get` on an unsupported or unknown distribution.
+
+### Step 2: Quiet gate
+
+Before touching an eligible Debian/Ubuntu host, verify it is quiet:
 
 ```bash
 ssh -o BatchMode=yes -o ConnectTimeout=3 <host> '
@@ -26,7 +48,11 @@ Skip the host for tonight if:
 - `load1` exceeds half of `cores`
 - Active interactive builds or agent runs are in progress on that host
 
-### Step 2: Safe package upgrade (never unattended `dist-upgrade`)
+### Step 3: Safe package upgrade on Debian/Ubuntu (opt-in only)
+
+In default read-only mode, do **not** run package upgrades; report host status only.
+
+Only when package upgrades are explicitly authorized by the owner (`--apply-upgrades`), and only on an explicitly identified Debian/Ubuntu host that passed the quiet gate:
 
 ```bash
 ssh -o BatchMode=yes <host> '
@@ -37,23 +63,44 @@ ssh -o BatchMode=yes <host> '
 
 **Hard rule:** Never run unattended `apt-get dist-upgrade` or `apt full-upgrade`. If packages are held back, report the held packages to the owner instead of forcing upgrades.
 
-### Step 3: Check reboot requirement
+### Step 4: Inspect reboot requirement and NVIDIA GPU health
 
-Reboot **only** when at least one of these two conditions is true:
+Check `/var/run/reboot-required` and capture full `nvidia-smi` output and exit code (never discard stderr/stdout):
 
-1. `/var/run/reboot-required` exists.
-2. A GPU host has a driver/library version mismatch:
-   ```bash
-   if command -v nvidia-smi >/dev/null 2>&1; then
-     nvidia-smi >/dev/null 2>&1 || echo "GPU_MISMATCH=yes"
-   fi
-   ```
+```bash
+ssh -o BatchMode=yes -o ConnectTimeout=5 <host> '
+  echo "REBOOT_REQ=$(test -f /var/run/reboot-required && echo yes || echo no)"
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    gpu_out=$(nvidia-smi 2>&1)
+    gpu_rc=$?
+    echo "GPU_RC=$gpu_rc"
+    if [ "$gpu_rc" -eq 0 ]; then
+      echo "GPU_STATE=ok"
+    elif printf "%s\n" "$gpu_out" | grep -qi "driver/library version mismatch"; then
+      echo "GPU_STATE=driver_mismatch"
+    else
+      echo "GPU_STATE=error_investigate"
+      printf "GPU_OUTPUT=%s\n" "$(printf "%s" "$gpu_out" | tr "\n" " " | cut -c1-300)"
+    fi
+  else
+    echo "GPU_STATE=absent"
+  fi
+'
+```
 
-If neither condition is true, **do not reboot**. Record the host as upgraded and clean, and move to the next host.
+Why this matters: NVIDIA documents multiple distinct non-zero `nvidia-smi` return values (https://docs.nvidia.com/deploy/nvidia-smi/index.html#return-value), including driver communication failures, missing devices, permission errors, ECC/thermal faults, and generic NVML errors.
 
-### Step 4: Staggered reboot and post-reboot health verification
+- **`GPU_STATE=driver_mismatch`:** Explicit `Driver/library version mismatch` output. Eligible for reboot **only** when reboots are separately authorized (`--allow-reboot`).
+- **`GPU_STATE=error_investigate`:** Any other non-zero `nvidia-smi` exit code. Surface the exact exit code and captured output under **Needs input** for investigation. **Never** trigger a reboot for an unknown or generic GPU error.
 
-If a reboot is required:
+### Step 5: Staggered reboot and post-reboot health verification (opt-in only)
+
+Reboot **only** when:
+1. Reboots are separately authorized by the owner (`--allow-reboot`), **and**
+2. The host is an explicitly supported Debian/Ubuntu server that passed the quiet gate, **and**
+3. `/var/run/reboot-required` exists **or** `GPU_STATE=driver_mismatch` (never on `GPU_STATE=error_investigate`).
+
+If all conditions hold:
 
 1. Issue `sudo systemctl reboot` on that single host.
 2. Wait for the host to go down and come back (poll SSH with `ConnectTimeout=3` up to 5 minutes).
@@ -70,19 +117,22 @@ If a reboot is required:
        fi
      done
      if command -v nvidia-smi >/dev/null 2>&1; then
-       echo "GPU=$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>&1 | head -n1)"
+       gpu_out=$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>&1)
+       gpu_rc=$?
+       echo "GPU_RC=$gpu_rc"
+       echo "GPU=$(printf "%s" "$gpu_out" | head -n1)"
      fi
    '
    ```
-4. **Stop on failure:** If the host does not return, has failed units, loses Tailscale, or a required service stays inactive, **halt the remaining rollout immediately** and surface the exact failure under **Needs input**.
+4. **Stop on failure:** If the host does not return, has failed units, loses Tailscale, a required service stays inactive, or `GPU_RC` is non-zero, **halt the remaining rollout immediately** and surface the exact failure under **Needs input**.
 
-Only after all remote Linux workers pass verification, repeat Steps 1 to 4 on the **hub** node last.
+Only after all remote Debian/Ubuntu workers pass verification, repeat Steps 1 to 5 on the **hub** node last.
 
 ---
 
 ## 2. Macs / Laptops (Read-Only Watch, Never Auto-Reboot)
 
-Macs and laptops are inspected read-only. If a laptop is asleep or off the network, record it as `asleep/offline` and move on.
+Macs and laptops are inspected read-only regardless of Linux opt-in flags. If a laptop is asleep or off the network, record it as `offline` and move on.
 
 **Hard rules:**
 - **Never** run `sudo reboot` or `shutdown -r` on a Mac.

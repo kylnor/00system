@@ -151,15 +151,18 @@ python3 scripts/fleet-pick.py --json
 
 ## 4. Standing Nightly Maintenance & Update Watch
 
-Full runbook, quiet-gate commands, and verification checklist live in [references/nightly-maintenance.md](references/nightly-maintenance.md).
+Full runbook, quiet-gate commands, and verification checklist live in [references/nightly-maintenance.md](references/nightly-maintenance.md), and the reference runner lives in [scripts/fleet-maint.py](scripts/fleet-maint.py).
 
-### Linux servers (quiet-gated, safe, staggered)
+- **Read-only by default:** First run and default execution (`python3 scripts/fleet-maint.py`) are strictly read-only and emit zero mutations. Package upgrades (`--apply-upgrades`) and reboots (`--allow-reboot`) require separate, explicit owner authorization.
 
-1. **Quiet gate first:** Before upgrading or rebooting a Linux server, verify no active CI/VM jobs (`Runner.Worker`, `qemu-system-x86`), low 1-minute load, and no active build/agent sessions. If busy, skip that host and log why.
-2. **Safe upgrades only:** Run `sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y`. **Never** run unattended `dist-upgrade` or `full-upgrade` (kernel/package removals require owner review).
-3. **Reboot only when required:** Reboot **only** if `/var/run/reboot-required` exists OR a GPU driver/kernel mismatch is detected (`nvidia-smi` reports version mismatch).
-4. **Staggered order:** Always process remote worker nodes one at a time first, and the hub node **last**. Never reboot two hosts at once.
-5. **Post-reboot verification:** Wait for SSH + Tailscale to return, then verify `systemctl --failed` is empty, `tailscale status` is online, required services (`docker`, `t3code`, etc.) are `active`, and `nvidia-smi` (if GPU host) succeeds before moving to the next host. If verification fails, stop the rollout immediately and surface to **Needs input**.
+### Linux servers (distro-gated, quiet-gated, staggered)
+
+1. **Distro gate first:** Inspect `/etc/os-release` (`ID` and `ID_LIKE`). Apply `apt-get` guidance **only** to explicitly identified Debian or Ubuntu hosts (`debian` / `ubuntu`). Other or unknown distributions (such as Arch-based, Fedora/RHEL, Alpine, or missing `os-release`) must report `unsupported` and never fall through to `apt-get`.
+2. **Quiet gate:** Before upgrading or rebooting an eligible Debian/Ubuntu server, verify no active CI/VM jobs (`Runner.Worker`, `qemu-system-x86`), low 1-minute load, and no active build/agent sessions. If busy, skip that host and log why.
+3. **Safe upgrades only (separate opt-in):** Only when package upgrades are explicitly authorized (`--apply-upgrades`), run `sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y`. **Never** run unattended `dist-upgrade` or `full-upgrade` (kernel/package removals require owner review).
+4. **Reboot only when authorized and strictly required:** Only when reboots are separately authorized (`--allow-reboot`), reboot **only** if `/var/run/reboot-required` exists OR `nvidia-smi` exits nonzero with explicit `Driver/library version mismatch` output. Always capture `nvidia-smi` exit code and stderr/stdout; per NVIDIA's documented return values, generic or unknown GPU failures must be reported for investigation and **never** trigger a reboot.
+5. **Staggered order:** Always process remote worker nodes one at a time first, and the hub node **last**. Never reboot two hosts at once.
+6. **Post-reboot verification:** Wait for SSH + Tailscale to return, then verify `systemctl --failed` is empty, `tailscale status` is online, required services (`docker`, `t3code`, etc.) are `active`, and `nvidia-smi` (if GPU host) succeeds before moving to the next host. If verification fails, stop the rollout immediately and surface to **Needs input**.
 
 ### Macs / laptops (read-only watch, never auto-reboot)
 
@@ -167,5 +170,5 @@ Full runbook, quiet-gate commands, and verification checklist live in [reference
    - `softwareupdate -l` (pending macOS updates)
    - `brew outdated --quiet` (pending Homebrew packages)
    - CLI / T3 app version drift (`claude`, `codex`, `agy`, `t3`, `00system`)
-2. **Hard rule:** **NEVER** auto-reboot a Mac or run unattended `softwareupdate -i` / `brew upgrade` on a laptop.
+2. **Hard rule:** **NEVER** auto-reboot a Mac or run unattended `softwareupdate -i` / `brew upgrade` on a laptop, even when `--apply-upgrades` or `--allow-reboot` is passed for Linux servers.
 3. **Needs input escalation:** If macOS updates, T3 app updates, or significant CLI drift are waiting, do not touch the machine; report a concise summary under **Needs input** so the owner can update at their convenience.

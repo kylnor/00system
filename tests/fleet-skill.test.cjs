@@ -11,6 +11,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const SKILL_DIR = path.join(REPO_ROOT, 'skills', 'zero-fleet-management');
 const SKILL_MD = path.join(SKILL_DIR, 'SKILL.md');
 const FLEET_PICK = path.join(SKILL_DIR, 'scripts', 'fleet-pick.py');
+const FLEET_MAINT = path.join(SKILL_DIR, 'scripts', 'fleet-maint.py');
 const EXAMPLE_CONFIG = path.join(SKILL_DIR, 'references', 'fleet.example.json');
 
 function tempDir(prefix) {
@@ -19,6 +20,14 @@ function tempDir(prefix) {
 
 function runFleetPick(args) {
   return spawnSync('python3', [FLEET_PICK, ...args], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    timeout: 15_000,
+  });
+}
+
+function runFleetMaint(args) {
+  return spawnSync('python3', [FLEET_MAINT, ...args], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     timeout: 15_000,
@@ -54,6 +63,8 @@ test('zero-fleet-management skill has valid frontmatter, self-contained files, a
 
   const mode = fs.statSync(FLEET_PICK).mode;
   assert.ok((mode & 0o111) !== 0, 'scripts/fleet-pick.py must be executable');
+  const maintMode = fs.statSync(FLEET_MAINT).mode;
+  assert.ok((maintMode & 0o111) !== 0, 'scripts/fleet-maint.py must be executable');
 });
 
 test('fleet.example.json is valid and ships in npm pack allowlist', () => {
@@ -74,6 +85,7 @@ test('fleet.example.json is valid and ships in npm pack allowlist', () => {
   const paths = new Set(pkgInfo.files.map(f => f.path));
   assert.ok(paths.has('skills/zero-fleet-management/SKILL.md'));
   assert.ok(paths.has('skills/zero-fleet-management/scripts/fleet-pick.py'));
+  assert.ok(paths.has('skills/zero-fleet-management/scripts/fleet-maint.py'));
   assert.ok(paths.has('skills/zero-fleet-management/references/fleet.example.json'));
   assert.ok(paths.has('skills/zero-fleet-management/references/systemd-templates.md'));
   assert.ok(paths.has('skills/zero-fleet-management/references/nightly-maintenance.md'));
@@ -148,6 +160,131 @@ test('fleet-pick.py routes around hub penalty, CI jobs, load/RAM limits, OS filt
     const rBad = runFleetPick(['--config', badCfg]);
     assert.equal(rBad.status, 1);
     assert.match(rBad.stderr, /Invalid 'ci_processes'/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('fleet-maint.py defaults to read-only, gates apt to Debian/Ubuntu, classifies GPU errors safely, and handles offline Macs', () => {
+  const tmp = tempDir('00system-fleet-maint-');
+  try {
+    const cfgPath = path.join(tmp, 'fleet.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      hosts: [
+        { name: 'hub', os: 'linux', ssh: null, cores: 12, hub: true, ci_host: false },
+        { name: 'debian-worker', os: 'linux', ssh: 'debian-worker', cores: 8, hub: false, ci_host: true },
+        { name: 'arch-worker', os: 'linux', ssh: 'arch-worker', cores: 8, hub: false, ci_host: false },
+        { name: 'gpu-err-worker', os: 'linux', ssh: 'gpu-err-worker', cores: 8, hub: false, ci_host: false },
+        { name: 'mac-laptop', os: 'macos', ssh: 'mac-laptop', cores: 10, hub: false, ci_host: false },
+      ],
+    }));
+
+    const fixturePath = path.join(tmp, 'maint-fixture.json');
+    fs.writeFileSync(fixturePath, JSON.stringify({
+      // Explicitly identified Debian host with pending reboot-required
+      'debian-worker': {
+        reachable: true,
+        os_id: 'debian',
+        os_id_like: '',
+        load1: 0.4,
+        ci_busy: 0,
+        reboot_required: true,
+        gpu_present: false,
+      },
+      // Unsupported Arch-based distro (must NEVER fall through to apt-get or reboot)
+      'arch-worker': {
+        reachable: true,
+        os_id: 'cachyos',
+        os_id_like: 'arch',
+        load1: 0.2,
+        ci_busy: 0,
+        reboot_required: true,
+        gpu_present: false,
+      },
+      // Ubuntu host with generic NVIDIA error (must investigate, NEVER trigger reboot)
+      'gpu-err-worker': {
+        reachable: true,
+        os_id: 'ubuntu',
+        os_id_like: 'debian',
+        load1: 0.5,
+        ci_busy: 0,
+        reboot_required: false,
+        gpu_present: true,
+        gpu_rc: 9,
+        gpu_output: "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.",
+      },
+      // Hub (Debian) with explicit driver/library version mismatch
+      hub: {
+        reachable: true,
+        os_id: 'debian',
+        os_id_like: '',
+        load1: 0.3,
+        ci_busy: 0,
+        reboot_required: false,
+        gpu_present: true,
+        gpu_rc: 18,
+        gpu_output: 'Failed to initialize NVML: Driver/library version mismatch',
+      },
+      // Offline Mac laptop
+      'mac-laptop': {
+        reachable: false,
+        reason: 'offline',
+      },
+    }));
+
+    // 1. Default run is strictly read-only: zero mutations emitted anywhere.
+    const rDefault = runFleetMaint(['--config', cfgPath, '--probe-fixture', fixturePath, '--json']);
+    assert.equal(rDefault.status, 0, rDefault.stderr);
+    const jDefault = JSON.parse(rDefault.stdout);
+    assert.equal(jDefault.mode, 'read_only');
+    assert.equal(jDefault.total_mutations, 0);
+    for (const h of jDefault.hosts) {
+      assert.deepEqual(h.mutations, [], `Default read-only path must emit no mutations for ${h.name}`);
+    }
+    // Staggered order puts hub last.
+    assert.equal(jDefault.hosts[jDefault.hosts.length - 1].name, 'hub');
+
+    const byName = Object.fromEntries(jDefault.hosts.map(h => [h.name, h]));
+    assert.equal(byName['arch-worker'].status, 'unsupported');
+    assert.equal(byName['arch-worker'].distro_support, 'unsupported');
+    assert.equal(byName['mac-laptop'].status, 'offline');
+    assert.equal(byName['gpu-err-worker'].gpu_state, 'error_investigate');
+    assert.equal(byName['gpu-err-worker'].needs_input, true);
+    assert.match(byName['gpu-err-worker'].gpu_detail, /couldn't communicate with the NVIDIA driver/);
+    assert.equal(byName.hub.gpu_state, 'driver_mismatch');
+    assert.equal(byName.hub.needs_input, true);
+
+    // 2. --apply-upgrades alone authorizes apt_upgrade ONLY on supported Debian/Ubuntu hosts, never reboots.
+    const rUpgrades = runFleetMaint(['--config', cfgPath, '--probe-fixture', fixturePath, '--apply-upgrades', '--json']);
+    assert.equal(rUpgrades.status, 0, rUpgrades.stderr);
+    const jUpgrades = JSON.parse(rUpgrades.stdout);
+    assert.equal(jUpgrades.mode, 'upgrades_only');
+    const uByName = Object.fromEntries(jUpgrades.hosts.map(h => [h.name, h]));
+    assert.deepEqual(uByName['debian-worker'].mutations.map(m => m.action), ['apt_upgrade']);
+    assert.deepEqual(uByName['gpu-err-worker'].mutations.map(m => m.action), ['apt_upgrade']);
+    assert.deepEqual(uByName.hub.mutations.map(m => m.action), ['apt_upgrade']);
+    assert.deepEqual(uByName['arch-worker'].mutations, []);
+    assert.deepEqual(uByName['mac-laptop'].mutations, []);
+
+    // 3. --allow-reboot authorizes reboot ONLY on Debian/Ubuntu with /var/run/reboot-required or explicit driver mismatch.
+    // Generic GPU error (gpu-err-worker), Arch-based distro (arch-worker), and offline Mac NEVER get a reboot.
+    const rBoth = runFleetMaint([
+      '--config', cfgPath,
+      '--probe-fixture', fixturePath,
+      '--apply-upgrades',
+      '--allow-reboot',
+      '--json',
+    ]);
+    assert.equal(rBoth.status, 0, rBoth.stderr);
+    const jBoth = JSON.parse(rBoth.stdout);
+    assert.equal(jBoth.mode, 'upgrades_and_reboot');
+    const bByName = Object.fromEntries(jBoth.hosts.map(h => [h.name, h]));
+    assert.deepEqual(bByName['debian-worker'].mutations.map(m => m.action), ['apt_upgrade', 'reboot']);
+    assert.deepEqual(bByName.hub.mutations.map(m => m.action), ['apt_upgrade', 'reboot']);
+    assert.deepEqual(bByName['gpu-err-worker'].mutations.map(m => m.action), ['apt_upgrade']);
+    assert.equal(bByName['gpu-err-worker'].needs_input, true);
+    assert.deepEqual(bByName['arch-worker'].mutations, []);
+    assert.deepEqual(bByName['mac-laptop'].mutations, []);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
