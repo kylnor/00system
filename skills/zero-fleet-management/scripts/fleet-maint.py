@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -102,14 +103,22 @@ def classify_nvidia_smi(present, exit_code=0, output=""):
     return "error_investigate", f"exit {exit_code}: {detail}"
 
 
-def _run_ssh(ssh_target, script, timeout_s):
+def _run_ssh(ssh_target, script, timeout_s, cmd_timeout_s=None):
+    effective_timeout = cmd_timeout_s if cmd_timeout_s is not None else timeout_s + 10
     cmd = ["bash", "-c", script] if ssh_target is None else [
         "ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={timeout_s}", ssh_target, script
     ]
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s + 10)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout)
 
 
-def probe_linux_host(host, ci_processes, timeout_s):
+def _format_planned_command(host, command):
+    if host.get("ssh"):
+        return f"ssh -o BatchMode=yes {shlex.quote(host['ssh'])} {shlex.quote(command)}"
+    return command
+
+
+def probe_linux_host(host, ci_processes, timeout_s, cmd_timeout_s=None):
+    effective_timeout = cmd_timeout_s if cmd_timeout_s is not None else timeout_s + 10
     ci_regex = "^(" + "|".join(re.escape(p) for p in ci_processes) + ")$" if ci_processes else ""
     ci_cmd = f"ps -eo comm= | grep -cE '{ci_regex}' || true" if (host["ci_host"] and ci_regex) else "echo 0"
     script = (
@@ -126,7 +135,10 @@ def probe_linux_host(host, ci_processes, timeout_s):
         '  printf "GPU_OUT=%s\\n" "$(printf "%s" "$gpu_out" | tr "\\n" " " | cut -c1-300)"; '
         'else echo "GPU_PRESENT=no"; fi'
     )
-    res = _run_ssh(host["ssh"], script, timeout_s)
+    try:
+        res = _run_ssh(host["ssh"], script, timeout_s, cmd_timeout_s=effective_timeout)
+    except subprocess.TimeoutExpired:
+        return {"reachable": True, "timed_out": True, "timeout_s": effective_timeout}
     if res.returncode != 0:
         return {"reachable": False, "reason": "unreachable"}
     kv = {}
@@ -147,7 +159,8 @@ def probe_linux_host(host, ci_processes, timeout_s):
     }
 
 
-def probe_macos_host(host, timeout_s):
+def probe_macos_host(host, timeout_s, cmd_timeout_s=None):
+    effective_timeout = cmd_timeout_s if cmd_timeout_s is not None else timeout_s + 45
     script = (
         'export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; '
         'echo "MACOS_VER=$(sw_vers -productVersion)"; '
@@ -161,19 +174,25 @@ def probe_macos_host(host, timeout_s):
         'fi; '
         'if command -v brew >/dev/null 2>&1; then '
         '  echo "BREW_PRESENT=yes"; '
-        '  bo_out=$(brew outdated --quiet 2>&1); bo_rc=$?; '
+        '  bo_err_file=$(mktemp); '
+        '  bo_out=$(HOMEBREW_NO_AUTO_UPDATE=1 brew outdated --quiet 2>"$bo_err_file"); bo_rc=$?; '
+        '  bo_err=$(cat "$bo_err_file"); rm -f "$bo_err_file"; '
         '  echo "BREW_RC=$bo_rc"; '
         '  if [ "$bo_rc" -eq 0 ]; then '
         '    bo=$(printf "%s\\n" "$bo_out" | tr "\\n" "," | sed "s/,$//"); '
         '    echo "BREW_OUTDATED=$bo"; '
         '  else '
-        '    printf "BREW_ERR=%s\\n" "$(printf "%s" "$bo_out" | tr "\\n" " " | cut -c1-300)"; '
+        '    err_msg="${bo_err:-$bo_out}"; '
+        '    printf "BREW_ERR=%s\\n" "$(printf "%s" "$err_msg" | tr "\\n" " " | cut -c1-300)"; '
         '  fi; '
         'else '
         '  echo "BREW_PRESENT=no"; echo "BREW_RC=0"; echo "BREW_OUTDATED="; '
         'fi'
     )
-    res = _run_ssh(host["ssh"], script, timeout_s)
+    try:
+        res = _run_ssh(host["ssh"], script, timeout_s, cmd_timeout_s=effective_timeout)
+    except subprocess.TimeoutExpired:
+        return {"reachable": True, "timed_out": True, "timeout_s": effective_timeout}
     if res.returncode != 0:
         return {"reachable": False, "reason": "offline"}
     kv = {}
@@ -212,6 +231,14 @@ def evaluate_host(host, probe, apply_upgrades, allow_reboot):
     if not report["reachable"]:
         report["status"] = "offline"
         report["notes"].append(probe.get("reason", "unreachable"))
+        return report
+
+    if probe.get("timed_out"):
+        report["status"] = "needs_input"
+        report["needs_input"] = True
+        report["notes"].append(
+            f"probe timed out after {probe.get('timeout_s', 'unknown')}s"
+        )
         return report
 
     if host["os"] == "macos":
@@ -312,7 +339,10 @@ def evaluate_host(host, probe, apply_upgrades, allow_reboot):
     if apply_upgrades:
         report["mutations"].append({
             "action": "apt_upgrade",
-            "command": "sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y",
+            "command": _format_planned_command(
+                host,
+                "sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y",
+            ),
         })
     else:
         report["notes"].append("read-only mode: apt upgrade not authorized")
@@ -322,7 +352,7 @@ def evaluate_host(host, probe, apply_upgrades, allow_reboot):
             report["mutations"].append({
                 "action": "reboot",
                 "reason": reboot_reason,
-                "command": "sudo systemctl reboot",
+                "command": _format_planned_command(host, "sudo systemctl reboot"),
             })
         else:
             report["needs_input"] = True
@@ -364,6 +394,12 @@ def main(argv=None):
     )
     ap.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     ap.add_argument("--timeout", type=int, default=3, help="SSH connect timeout in seconds (default: 3)")
+    ap.add_argument(
+        "--probe-timeout",
+        type=int,
+        default=None,
+        help="Override total probe command timeout in seconds (default: timeout+10 Linux, timeout+45 macOS)",
+    )
     ap.add_argument("--probe-fixture", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
@@ -386,9 +422,9 @@ def main(argv=None):
         else:
             try:
                 if host["os"] == "linux":
-                    probe = probe_linux_host(host, cfg["ci_processes"], args.timeout)
+                    probe = probe_linux_host(host, cfg["ci_processes"], args.timeout, args.probe_timeout)
                 else:
-                    probe = probe_macos_host(host, args.timeout)
+                    probe = probe_macos_host(host, args.timeout, args.probe_timeout)
             except Exception as exc:
                 probe = {"reachable": False, "reason": str(exc)}
         reports.append(evaluate_host(host, probe, args.apply_upgrades, args.allow_reboot))

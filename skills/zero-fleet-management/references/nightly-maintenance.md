@@ -155,10 +155,17 @@ ssh -o BatchMode=yes -o ConnectTimeout=3 <mac-host> '
   fi
   echo "--- BREW_OUTDATED ---"
   if command -v brew >/dev/null 2>&1; then
-    bo_out=$(brew outdated --quiet 2>&1)
+    bo_err_file=$(mktemp)
+    bo_out=$(HOMEBREW_NO_AUTO_UPDATE=1 brew outdated --quiet 2>"$bo_err_file")
     bo_rc=$?
+    bo_err=$(cat "$bo_err_file")
+    rm -f "$bo_err_file"
     echo "BREW_RC=$bo_rc"
-    printf "%s\n" "$bo_out"
+    if [ "$bo_rc" -eq 0 ]; then
+      printf "%s\n" "$bo_out"
+    else
+      printf "BREW_ERR=%s\n" "${bo_err:-$bo_out}"
+    fi
   else
     echo "brew=missing"
   fi
@@ -172,6 +179,8 @@ ssh -o BatchMode=yes -o ConnectTimeout=3 <mac-host> '
   done
 '
 ```
+
+Note: `HOMEBREW_NO_AUTO_UPDATE=1` checks against cached Homebrew metadata so the watch stays strictly read-only and does not trigger an implicit `brew update`.
 
 ### Reporting to **Needs input**
 

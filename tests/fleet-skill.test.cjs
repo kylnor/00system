@@ -308,8 +308,9 @@ test('fleet-maint.py defaults to read-only, gates apt to Debian/Ubuntu, classifi
     ]);
     assert.equal(rText.status, 0, rText.stderr);
     assert.match(rText.stdout, /planner only/);
-    assert.match(rText.stdout, /plan \[apt_upgrade\]: sudo apt-get update/);
-    assert.match(rText.stdout, /plan \[reboot\] \(\/var\/run\/reboot-required\): sudo systemctl reboot/);
+    assert.match(rText.stdout, /plan \[apt_upgrade\]: ssh -o BatchMode=yes debian-worker 'sudo apt-get update/);
+    assert.match(rText.stdout, /plan \[reboot\] \(\/var\/run\/reboot-required\): ssh -o BatchMode=yes debian-worker 'sudo systemctl reboot'/);
+    assert.match(rText.stdout, /plan \[reboot\] \(nvidia-smi driver\/library version mismatch\): sudo systemctl reboot/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -356,6 +357,47 @@ test('fleet-maint.py macOS probe reports outdated brew packages and non-zero pro
     assert.equal(macFail.needs_input, true);
     assert.ok(macFail.notes.some(n => /softwareupdate check failed \(exit 1\)/.test(n)));
     assert.ok(macFail.notes.some(n => /brew outdated check failed \(exit 2\)/.test(n)));
+
+    // Exit 0 with Homebrew stderr noise (e.g. API download banner) must NOT report outdated packages,
+    // and HOMEBREW_NO_AUTO_UPDATE=1 must be set to stay strictly read-only.
+    const binStderrNoise = path.join(tmp, 'bin-stderr-noise');
+    fs.mkdirSync(binStderrNoise);
+    fs.writeFileSync(path.join(binStderrNoise, 'sw_vers'), '#!/bin/sh\necho 15.4\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binStderrNoise, 'softwareupdate'), '#!/bin/sh\necho "No new software available."\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(
+      path.join(binStderrNoise, 'brew'),
+      '#!/bin/sh\nif [ "$HOMEBREW_NO_AUTO_UPDATE" != "1" ]; then echo "missing HOMEBREW_NO_AUTO_UPDATE" >&2; exit 9; fi\necho "==> Downloading Homebrew API data" >&2\nexit 0\n',
+      { mode: 0o755 }
+    );
+
+    const rNoise = runFleetMaint(['--config', cfgPath, '--json'], {
+      env: { ...process.env, PATH: `${binStderrNoise}:${process.env.PATH}` },
+    });
+    assert.equal(rNoise.status, 0, rNoise.stderr);
+    const jNoise = JSON.parse(rNoise.stdout);
+    const macNoise = jNoise.hosts[0];
+    assert.equal(macNoise.status, 'ok');
+    assert.equal(macNoise.needs_input, false);
+    assert.deepEqual(macNoise.brew_outdated, []);
+
+    // Slow update probe timeout must report needs_input with a short message, not offline with raw script dump.
+    const binSlow = path.join(tmp, 'bin-slow');
+    fs.mkdirSync(binSlow);
+    fs.writeFileSync(path.join(binSlow, 'sw_vers'), '#!/bin/sh\necho 15.4\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binSlow, 'softwareupdate'), '#!/bin/sh\nsleep 5\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binSlow, 'brew'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const rSlow = runFleetMaint(['--config', cfgPath, '--probe-timeout', '1', '--json'], {
+      env: { ...process.env, PATH: `${binSlow}:${process.env.PATH}` },
+    });
+    assert.equal(rSlow.status, 0, rSlow.stderr);
+    const jSlow = JSON.parse(rSlow.stdout);
+    const macSlow = jSlow.hosts[0];
+    assert.equal(macSlow.reachable, true);
+    assert.equal(macSlow.status, 'needs_input');
+    assert.equal(macSlow.needs_input, true);
+    assert.ok(macSlow.notes.some(n => /probe timed out after 1s/.test(n)));
+    assert.ok(macSlow.notes.every(n => !/softwareupdate -l/.test(n)), 'timeout note must not dump raw probe script');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

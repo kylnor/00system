@@ -169,7 +169,7 @@ Full runbook, quiet-gate commands, and verification checklist live in [reference
 
 1. **Read-only checks only:** Over SSH (skipping gracefully if asleep/offline), check:
    - `softwareupdate -l` (pending macOS updates)
-   - `brew outdated --quiet` (pending Homebrew packages)
+   - `HOMEBREW_NO_AUTO_UPDATE=1 brew outdated --quiet` (pending Homebrew packages using cached metadata so the check stays strictly read-only)
    - CLI / T3 app version drift (`claude`, `codex`, `agy`, `t3`, `00system`)
 2. **Hard rule:** **NEVER** auto-reboot a Mac or run unattended `softwareupdate -i` / `brew upgrade` on a laptop, even when `--apply-upgrades` or `--allow-reboot` is passed for Linux servers.
 3. **Needs input escalation:** If macOS updates, T3 app updates, or significant CLI drift are waiting, do not touch the machine; report a concise summary under **Needs input** so the owner can update at their convenience.
