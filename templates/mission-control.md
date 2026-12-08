@@ -27,10 +27,63 @@ When asked for a status sweep:
 
 Keep every bullet to one or two lines with a link to the thread or pull request.
 
-## Fighting context rot
+## Auto-rollover (baton-pass)
 
-- Do not treat this thread as a permanent database. Save durable decisions, project status, and handoffs in your `00system` vault or issue tracker, not in scrollback.
-- Compact this thread periodically, or start a fresh pinned thread once the history gets noisy and re-paste these rules.
+Do not treat this thread as a permanent database. Save durable decisions, project status, and handoffs in your `00system` vault or issue tracker, not in scrollback. Once the thread gets long, pass the baton to a fresh successor thread instead of clearing history in place: the new thread starts with a clean context window, and the old thread stays intact as an archived trail.
+
+This works with any single model and subscription using `00system` memory as the state bridge. Exact tool and field names vary by host; the examples below use T3 Code (`t3_thread_*`, `list_scheduled_tasks`, `schedule_task`) as one concrete reference. As with the rest of this guide, nothing enforces rollover automatically.
+
+### 1. Deterministic threshold (do not guess tokens)
+
+Trigger rollover on thread metadata an agent can read directly (`runCount` or `itemCount`, whichever hits first), rather than guessing token usage:
+
+- **Default:** `30` runs or `300` items.
+- **~200k-context models:** tighten to `20` runs or `200` items.
+- **1M-context models:** relax to `35` runs or `350` items.
+
+(For example, in T3 Code, find the pinned thread with `t3_thread_list` and read `thread.runCount` and `thread.itemCount` with `t3_thread_read`.)
+
+### 2. Idle-safety guard
+
+Never roll over while Mission Control is active or mid-conversation:
+
+- Skip rollover if the thread is `running`, `waiting`, `queued`, `starting`, or has pending requests or background tasks.
+- Skip rollover if fewer than **15 minutes** have passed since its last turn (`updatedAt` / last completed run).
+
+Try again on the next check once the thread is idle.
+
+### 3. Five-step baton-pass
+
+When the thread is over threshold and idle:
+
+1. **Snapshot current state and schedules:** Read the recent Mission Control turns and list any scheduled tasks bound to the current thread (for example, `t3_thread_read` and `list_scheduled_tasks`).
+2. **Flush durable state to `00system` memory:** Call `recall_log` with `kind: "session"` and an idempotent key tied to the old thread ID (for example, `mc-rollover-<oldThreadId>`, sanitized to letters, digits, `.`, `_`, `:`, or `-`, up to 128 characters). Capture active watches, open decisions, bound scheduled task IDs, and links to active threads or pull requests. Never write secrets, tokens, or credentials. Keep the returned checkpoint ID. (If a prior retry in the same UTC month already wrote that key and changed content causes a key conflict, look up and reuse the existing checkpoint ID via `recall_search`.)
+3. **Launch a fresh successor thread:** Start a new **Mission Control** thread with an idempotent request ID (`mc-rollover-<oldThreadId>`) rather than clearing the old thread in place (for example, `t3_thread_launch` with `clientRequestId: "mc-rollover-<oldThreadId>"`). Pass these Mission Control rules, the exact checkpoint ID from step 2, the old thread ID, and the list of bound scheduled task IDs to migrate.
+4. **Boot, pin, and migrate schedules in the new thread:** On its first turn, the new thread calls `orient()` and `recall_read(id="<checkpointId>")`, pins itself (for example, `t3_thread_organize` with `action: "pin"`), and re-binds each listed scheduled task from the old thread to itself (for example, `schedule_task` with `scheduledTaskId` and `bindToCurrentThread: true`).
+5. **Retire the old thread only after handoff succeeds:** Only after boot, pinning, and all schedule migrations succeed, rename the old thread to `Mission Control (archived YYYY-MM-DD)` (for example, `t3_thread_update` with `action: "rename"`), unpin it, and settle or archive it (`t3_thread_organize`). If any earlier step fails, stop and leave the old thread pinned and active so no state or schedule is lost.
+
+### 4. Automate it with an unbound, fresh-session watchdog
+
+Do not schedule the rollover check inside Mission Control itself. Running a recurring check inside Mission Control adds turns to its own `runCount`, bloats its history, and can reset its idle timer.
+
+Instead, create a separate recurring schedule (for example, every 6 hours or nightly) that is **unbound** from Mission Control and starts a **fresh session** on every run (in T3 Code: `schedule_task` with `bindToCurrentThread: false` and `freshSession: true`). Each run starts with a clean context, checks Mission Control from the outside, stays quiet when under threshold, and adds zero turns to Mission Control's own run count.
+
+Copy-paste starter prompt for the watchdog schedule:
+
+```text
+Mission Control rollover watchdog.
+
+1. Find the active pinned "Mission Control" thread. If zero or multiple pinned Mission Control threads exist, post one short line flagging the human and stop without rolling over.
+2. Inspect its metadata (`status`, `runCount`, `itemCount`, `updatedAt`, pending requests or background tasks).
+3. Check threshold (default: `runCount >= 30` or `itemCount >= 300`) and idle guard (idle, no pending work, and at least 15 minutes since the last turn).
+4. If under threshold, or if active / within 15 minutes of its last turn: post one short line ("No rollover needed: <runs> runs, <items> items, <status>.") and settle this watchdog thread.
+5. If over threshold and idle:
+   a. Read recent Mission Control turns and list scheduled tasks bound to that thread.
+   b. Call `recall_log` (`kind: "session"`, `key: "mc-rollover-<oldThreadId>"`) with active watches, open decisions, bound scheduled task IDs, and thread/PR links (never secrets). Keep the returned checkpoint ID (if that key already exists from a retry this month, look it up with `recall_search` and reuse it).
+   c. Launch a fresh "Mission Control" thread with idempotent request ID `mc-rollover-<oldThreadId>`, passing the Mission Control rules, `<checkpointId>`, `<oldThreadId>`, and the bound scheduled task IDs.
+   d. Instruct the new thread to: call `orient()` and `recall_read(id="<checkpointId>")`, pin itself, re-bind each listed scheduled task to itself, and only after all of those succeed, rename `<oldThreadId>` to `Mission Control (archived YYYY-MM-DD)`, unpin it, and settle or archive it. If any step fails, stop and leave `<oldThreadId>` pinned and active.
+   e. Post one short line with the new thread link and checkpoint ID, then settle this watchdog thread.
+```
 
 ## Running more than one provider?
 

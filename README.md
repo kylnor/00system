@@ -110,7 +110,7 @@ If you run AI agents that write code or open pull requests, [templates/coding.md
 
 ## Mission Control for parallel threads
 
-If you run several AI coding threads at once, [templates/mission-control.md](templates/mission-control.md) is a starter prompt for a pinned Chief of Staff thread. Ping it on demand (or on a light schedule) to sweep active threads, unstick hung runs, settle finished work, and report back in three buckets: **Needs you**, **Ready to ship / settle**, and **Stuck**. It works with any single model subscription you already have, with an optional note for multi-provider setups.
+If you run several AI coding threads at once, [templates/mission-control.md](templates/mission-control.md) is a starter prompt for a pinned Chief of Staff thread. Ping it on demand (or on a light schedule) to sweep active threads, unstick hung runs, settle finished work, and report back in three buckets: **Needs you**, **Ready to ship / settle**, and **Stuck**. It includes a deterministic auto-rollover (baton-pass) protocol backed by `00system` memory so long-running threads reset cleanly without context rot or lost state. It works with any single model subscription you already have, with an optional note for multi-provider setups.
 
 00system does not install, apply, or enforce this workflow. Skip this if you work in one thread at a time.
 
