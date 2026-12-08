@@ -2818,12 +2818,19 @@ test('Antigravity sweep stamps t3-thread-id only when unambiguously confirmed ac
       'conv-uuid',
       'conv-launch',
       'conv-dup-same',
+      'conv-max-len',
       'conv-conflict',
       'conv-null-tid',
+      'conv-blank-tid',
       'conv-partial-null',
       'conv-bad-newline',
+      'conv-ls-tid',
+      'conv-ps-tid',
+      'conv-nul-tid',
+      'conv-blob-tid',
       'conv-too-long',
       'conv-secret-tid',
+      'conv-short-secret-tid',
       'conv-unmapped',
     ];
     for (const name of convs) addConv(source, name);
@@ -2838,28 +2845,40 @@ test('Antigravity sweep stamps t3-thread-id only when unambiguously confirmed ac
     const native = id => JSON.stringify({ nativeThreadRef: { nativeId: id } });
     const uuidTid = '11111111-2222-4333-8444-555555555555';
     const launchTid = 'mcp:launch:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const maxLenTid = 't'.repeat(227);
 
     insert.run('antigravity', uuidTid, native('conv-uuid'));
     insert.run('antigravity', launchTid, native('conv-launch'));
     // Two rows agreeing on the same thread_id still resolve unambiguously.
     insert.run('antigravity', 'thread-dup-same', native('conv-dup-same'));
     insert.run('antigravity', 'thread-dup-same', native('conv-dup-same'));
+    // Exact schema reference cap (13-char prefix + 227-char id = 240) is stamped.
+    insert.run('antigravity', maxLenTid, native('conv-max-len'));
     // Conflicting thread_ids for the same native conversation must never guess.
     insert.run('antigravity', 'thread-conflict-a', native('conv-conflict'));
     insert.run('antigravity', 'thread-conflict-b', native('conv-conflict'));
-    // Missing / blank / partial-null / malformed / oversized / credential-like thread_ids are omitted safely.
+    // Missing / blank / partial-null / malformed / NUL / blob / oversized / credential-like thread_ids are omitted safely without dropping the turn.
     insert.run('antigravity', null, native('conv-null-tid'));
+    insert.run('antigravity', '   ', native('conv-blank-tid'));
     insert.run('antigravity', 'thread-partial', native('conv-partial-null'));
     insert.run('antigravity', null, native('conv-partial-null'));
     insert.run('antigravity', 'thread-line1\nthread-line2', native('conv-bad-newline'));
-    insert.run('antigravity', 't'.repeat(230), native('conv-too-long'));
+    insert.run('antigravity', 'a\u2028b', native('conv-ls-tid'));
+    insert.run('antigravity', 'a\u2029b', native('conv-ps-tid'));
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('antigravity', 'thread-nul' || char(0) || 'tail', ?)")
+      .run(native('conv-nul-tid'));
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('antigravity', X'61ff62', ?)")
+      .run(native('conv-blob-tid'));
+    insert.run('antigravity', 't'.repeat(228), native('conv-too-long'));
     insert.run('antigravity', 'password=fixture-not-real-1', native('conv-secret-tid'));
+    insert.run('antigravity', 'password=abcdef', native('conv-short-secret-tid'));
     // Another provider's mapping does not apply to Antigravity.
     insert.run('codex', 'thread-wrong-provider', native('conv-unmapped'));
     db.close();
 
     const res = sweep(t.vaultRoot, { harness: 'antigravity', source });
     assert.equal(res.turns.imported, convs.length);
+    assert.deepEqual(res.skipped, {});
     assert.deepEqual(res.origins, { person: convs.length - 1, unknown: 1 });
 
     const standaloneRes = sweep(t.vaultRoot, { harness: 'antigravity', source: standalone });
@@ -2872,14 +2891,21 @@ test('Antigravity sweep stamps t3-thread-id only when unambiguously confirmed ac
     assert.deepEqual(threadTags('conv-uuid'), [`t3-thread-id:${uuidTid}`]);
     assert.deepEqual(threadTags('conv-launch'), [`t3-thread-id:${launchTid}`]);
     assert.deepEqual(threadTags('conv-dup-same'), ['t3-thread-id:thread-dup-same']);
+    assert.deepEqual(threadTags('conv-max-len'), [`t3-thread-id:${maxLenTid}`]);
 
     for (const omitted of [
       'conv-conflict',
       'conv-null-tid',
+      'conv-blank-tid',
       'conv-partial-null',
       'conv-bad-newline',
+      'conv-ls-tid',
+      'conv-ps-tid',
+      'conv-nul-tid',
+      'conv-blob-tid',
       'conv-too-long',
       'conv-secret-tid',
+      'conv-short-secret-tid',
       'conv-unmapped',
       'conv-standalone',
     ]) {
@@ -2888,6 +2914,7 @@ test('Antigravity sweep stamps t3-thread-id only when unambiguously confirmed ac
     assert.ok(bySession.get('conv-unmapped').metadata.sources.includes('origin:unknown'));
     assert.equal(bySession.get('conv-standalone').metadata.sources.includes('origin:unknown'), false);
     assert.doesNotMatch(bySession.get('conv-secret-tid').raw, /fixture-not-real-1/);
+    assert.doesNotMatch(bySession.get('conv-short-secret-tid').raw, /password=abcdef/);
 
     // If the mapped thread_id changes between discover() and confirm(), omit t3-thread-id rather than guessing.
     const driftData = path.join(t.base, 't3-drift');
