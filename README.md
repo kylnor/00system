@@ -114,6 +114,12 @@ If you run several AI coding threads at once, [templates/mission-control.md](tem
 
 00system does not install, apply, or enforce this workflow. Skip this if you work in one thread at a time.
 
+## Fleet management skill for Zero
+
+If you run `00system` and T3 Code across multiple Linux servers and Macs over Tailscale and SSH, [skills/zero-fleet-management/SKILL.md](skills/zero-fleet-management/SKILL.md) is an optional skill you can load into Zero. It covers read-only fleet discovery and health audits, opt-in systemd hardening and headless `t3 serve` + `tailscale serve` pairing, a config-driven CI-aware load balancer (`fleet-pick.py`), and a read-only-first nightly maintenance planner (`fleet-maint.py`, with separately authorized Debian/Ubuntu upgrade and staggered reboot plans plus read-only macOS update watch).
+
+00system does not auto-install this skill or modify remote hosts without your confirmation. Skip this if you work on a single machine.
+
 ## Three tools, one small repo
 
 1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, session-log import (`sweep`), append-only reviewed decisions (`approve`), and verified `backup`/`restore`.

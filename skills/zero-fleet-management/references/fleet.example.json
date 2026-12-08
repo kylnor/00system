@@ -1,0 +1,43 @@
+{
+  "hub_penalty": 0.25,
+  "ci_processes": [
+    "Runner.Worker",
+    "qemu-system-x86",
+    "gitlab-runner"
+  ],
+  "hosts": [
+    {
+      "name": "builder-1",
+      "os": "linux",
+      "ssh": "builder-1",
+      "env_id": "00000000-0000-4000-8000-000000000002",
+      "cores": 12,
+      "hub": false,
+      "ci_host": true,
+      "max_load": 8.0,
+      "min_avail_gb": 10.0
+    },
+    {
+      "name": "mac-workstation",
+      "os": "macos",
+      "ssh": "mac-workstation",
+      "env_id": "00000000-0000-4000-8000-000000000003",
+      "cores": 12,
+      "hub": false,
+      "ci_host": false,
+      "max_load": 8.0,
+      "min_avail_gb": 6.0
+    },
+    {
+      "name": "hub",
+      "os": "linux",
+      "ssh": null,
+      "env_id": "00000000-0000-4000-8000-000000000001",
+      "cores": 12,
+      "hub": true,
+      "ci_host": false,
+      "max_load": 9.0,
+      "min_avail_gb": 8.0
+    }
+  ]
+}
