@@ -36,7 +36,7 @@ This guide describes the 0.3 line. Run `00system --version` and `00system --help
 
 Status reconciles the local search index and reads the last rounds report. It never accepts a baseline. A configured client still needs a live connection check, and capture is a separate opt-in. The gateway is not contacted. A missing report alone cannot certify that rounds ran. A baseline older than 36 hours warrants another check.
 
-Pass a separate snapshot from `memory backup` to check its manifest and compare reviewed records and identities against the current vault. The audit does not measure the age or completeness of an external backup service. Without this option backup status is unknown. Exit 0 means local checks completed without findings, 2 means action is needed or setup is missing, and 1 means the check failed.
+Pass a separate snapshot from `memory backup` to check its manifest and compare reviewed records and identities against the current vault. The audit does not measure the age or completeness of an external backup service. Without this option backup status is unknown. Newer conversations are outside the Atlas and crew comparison. Some older backups omit empty directories. If the audit reports a missing directory, rehearse restore into a fresh directory and create a new snapshot. Exit 0 means local checks completed without findings, 2 means action is needed or setup is missing, and 1 means the check failed.
 
 Before upgrading, save a snapshot outside the vault and restore it into a new directory. Check `memory health --root <restored-path>` and run a known query through a connected client. Record the installed version and retain the previous package so you can switch back without replacing the live vault.
 

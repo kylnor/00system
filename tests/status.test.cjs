@@ -31,11 +31,19 @@ test('status distinguishes missing, unchecked, drift, invalid, and audited witho
     assert.equal(fresh.backup, 'unknown');
     assert.equal(fresh.gateway, 'not_probed');
     assert.equal(fresh.harnesses.every(h => h.state === 'not_detected'), true);
+    fs.writeFileSync(path.join(home, '.claude.json'), '{broken');
+    assert.equal(run(2, '--root', root).harnesses.find(h => h.harness === 'claude').state, 'invalid_config');
+    fs.unlinkSync(path.join(home, '.claude.json'));
     runRounds(root);
     backupVault(root, backup);
     const checked = run(0, '--root', root, '--backup', backup);
     assert.equal(checked.backup, 'consistent');
     assert.equal(checked.rounds.state, 'no_open_report');
+    fs.appendFileSync(path.join(backup, 'crew/shared.md'), 'bad checksum');
+    const invalid = spawnSync(process.execPath, [path.resolve(__dirname, '../index.js'),
+      'status', '--root', root, '--backup', backup], { encoding: 'utf8' });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /Backup verification failed/);
     fs.appendFileSync(path.join(root, 'crew/shared.md'), '\nEdited by synthetic fixture.\n');
     assert.equal(runRounds(root).state, 'drift');
     const report = path.join(root, '.00system/rounds-report.json');

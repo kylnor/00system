@@ -643,9 +643,22 @@ test('live container inspect cleans up containers and volumes on timeout and SIG
       child.once('error', reject);
       child.once('close', resolve);
     });
-    await new Promise(resolve => setTimeout(resolve, 150));
-    assert.ok(child.kill('SIGTERM'), 'Test child must still be running at SIGTERM');
-    await closed;
+    const deadline = Date.now() + 15_000;
+    let sawVolume = false;
+    try {
+      while (child.exitCode === null && Date.now() < deadline) {
+        if (labResources(runtime, 'volumes', child.pid)) {
+          sawVolume = true;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    } finally {
+      child.kill('SIGTERM');
+      await closed;
+    }
+    assert.ok(sawVolume, 'SIGTERM must exercise cleanup after volume creation');
+    assert.equal(child.exitCode, 143, 'Lab must handle the signal itself');
 
     assert.equal(
       labResources(runtime, 'volumes', child.pid),
