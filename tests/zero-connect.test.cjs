@@ -63,7 +63,7 @@ test('connectLocal wires a real vault and CLI local --dry-run succeeds', () => {
   const dir = tmpDir('00sys-local-connect-');
   try {
     const vaultRoot = path.join(dir, 'vault');
-    initialize(vaultRoot, { synth: 'alpha', owner: 'alice' });
+    initialize(vaultRoot, { synth: 'alpha', owner: 'alice', saveConfig: false });
     const claudeJson = path.join(dir, '.claude.json');
     const claudeSettings = path.join(dir, '.claude', 'settings.json');
 

@@ -7,7 +7,8 @@ The CLI targets Linux and macOS. The Memory vault engine also supports Windows. 
 ## Quick start
 
 ```bash
-npm install -g 00system   # or from a local checkout: npm install -g .
+npm install -g 00system   # installs the published version
+00system --version
 00system
 ```
 
@@ -22,6 +23,22 @@ For non-interactive / scripted setup:
 ```
 
 This creates your local Markdown vault (default `~/.00system/memory`), writes `.gitignore` so derived SQLite caches stay out of Git, scaffolds `crew/shared.md` plus starter `soul.md`/`voice.md` (and `crew/zero/`), and saves your default vault path in `~/.config/00system/config.json`.
+
+### Check the installation
+
+This guide describes the 0.3 line. Run `00system --version` and `00system --help` to see what your installation supports. The 0.2.1 package predates `zero connect`, `map`, the fleet skill, the Mission Control template and `status`. To try this checkout before publication, use `npm ci` and `node index.js --help`.
+
+```bash
+00system status
+00system status --json
+00system status --backup /path/to/portable-snapshot
+```
+
+Status reconciles the local search index and reads the last rounds report. It never accepts a baseline. A configured client still needs a live connection check, and capture is a separate opt-in. The gateway is not contacted. A missing report alone cannot certify that rounds ran. A baseline older than 36 hours warrants another check.
+
+Pass a separate snapshot from `memory backup` to check its manifest and compare reviewed records and identities against the current vault. The audit does not measure the age or completeness of an external backup service. Without this option backup status is unknown. Newer conversations are outside the Atlas and crew comparison. Some older backups omit empty directories. If the audit reports a missing directory, rehearse restore into a fresh directory and create a new snapshot. Exit 0 means local checks completed without findings, 2 means action is needed or setup is missing, and 1 means the check failed.
+
+Before upgrading, save a snapshot outside the vault and restore it into a new directory. Check `memory health --root <restored-path>` and run a known query through a connected client. Record the installed version and retain the previous package so you can switch back without replacing the live vault.
 
 ### Optional voice catalog
 
@@ -120,11 +137,13 @@ If you run `00system` and T3 Code across multiple Linux servers and Macs over Ta
 
 00system does not auto-install this skill or modify remote hosts without your confirmation. Skip this if you work on a single machine.
 
-## Three tools, one small repo
+## Command guide
 
 1. **[`00system memory`](docs/MEMORY.md)** - Human-readable Markdown files (`crew/shared.md`, `crew/<synth>/{soul,voice}.md`, `atlas/`, `sources/events/YYYY/MM/`), disposable WAL-mode SQLite FTS5 index, paired-turn local capture, session-log import (`sweep`), append-only reviewed decisions (`approve`), and verified `backup`/`restore`.
 2. **[`00system zero`](docs/ZERO.md)** - Built-in household manager persona (`crew/zero/{soul,voice}.md`), zero-token daily `rounds` drift checks, `doctor` diagnostics, clean-window handoff prompts, and OS scheduling.
 3. **[`00system lab`](docs/LAB.md)** - Disposable offline quarantine room that catches supply-chain RCE hooks (`.yarnrc.yml`, `.npmrc`, `package.json`, `.cargo/config.toml`, `.devcontainer`), bundled `.git/config` traps, AI-agent instruction/MCP traps (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.gemini/settings.json`, `.mcp.json`), and invisible Unicode steganography.
+
+4. **`00system map`** builds and queries a local graph from a Git repository. Use `00system map --help` for the supported formats and limits.
 
 ## Running tests
 

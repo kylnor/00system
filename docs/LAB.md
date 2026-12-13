@@ -30,7 +30,7 @@ Exit codes for `inspect`: `0` (`CLEAN` or `CAUTION`), `2` (`HIGH_RISK`), `1` (er
 
 ## How container isolation works
 
-When Docker or Podman is available, `00system lab` uses a **two-stage ephemeral named volume** (`00lab-<uuid>`) with tracked container IDs, hard timeouts, signal handlers (`SIGINT`/`SIGTERM`), forced container removal on error/timeout, and verified volume removal (`volume inspect` check):
+When Docker or Podman is available, `00system lab` uses a **two-stage ephemeral named volume** (`00lab-<pid>-<uuid>`) with tracked container IDs, hard timeouts, signal handlers (`SIGINT`/`SIGTERM`), forced container removal on error/timeout, and verified volume removal (`volume inspect` check):
 
 1. **Stage 1 (Staging):**
    - Remote Git URLs clone with hardened git flags (`protocol.ext.allow=never`, `protocol.file.allow=never`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.symlinks=false`, `--no-recurse-submodules`) into the ephemeral volume.
