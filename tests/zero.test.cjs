@@ -708,7 +708,7 @@ test('regression: enforces 128-caller cap, tracks sources during drift, blocks p
     fs.symlinkSync(fakeRuntime, path.join(symVault, '.00system'));
     assert.throws(() => openedBeforeSwap.orient(), /Symbolic links are not allowed/);
     assert.throws(() => buildHandoff(symVault), /Symbolic links are not allowed/);
-    fs.rmSync(path.join(symVault, '.00system'));
+    fs.unlinkSync(path.join(symVault, '.00system'));
     fs.mkdirSync(path.join(symVault, '.00system', 'capture-state'), { recursive: true, mode: 0o700 });
 
     // Backup ancestor symlink must fail closed.
@@ -726,14 +726,14 @@ test('regression: enforces 128-caller cap, tracks sources during drift, blocks p
     fs.mkdirSync(outsideDir, { recursive: true, mode: 0o700 });
     fs.symlinkSync(outsideDir, path.join(schedHome, '.config'));
     assert.throws(() => scheduleRounds(symVault, 'on', { platform: 'linux', homeDir: schedHome, runner: () => ({ status: 0 }) }), /cannot be a symbolic link/);
-    fs.rmSync(path.join(schedHome, '.config'));
+    fs.unlinkSync(path.join(schedHome, '.config'));
 
     fs.mkdirSync(path.join(schedHome, '.config', 'systemd'), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(outsideDir, '00system-zero-rounds.timer'), 'keep', { mode: 0o600 });
     fs.symlinkSync(outsideDir, path.join(schedHome, '.config', 'systemd', 'user'));
     assert.throws(() => scheduleRounds(symVault, 'off', { platform: 'linux', homeDir: schedHome, runner: () => ({ status: 0 }) }), /cannot be a symbolic link/);
     assert.equal(fs.existsSync(path.join(outsideDir, '00system-zero-rounds.timer')), true);
-    fs.rmSync(path.join(schedHome, '.config', 'systemd', 'user'));
+    fs.unlinkSync(path.join(schedHome, '.config', 'systemd', 'user'));
 
     fs.symlinkSync(outsideDir, path.join(schedHome, 'Library'));
     assert.throws(() => scheduleRounds(symVault, 'on', { platform: 'darwin', homeDir: schedHome, runner: () => ({ status: 0 }) }), /cannot be a symbolic link/);

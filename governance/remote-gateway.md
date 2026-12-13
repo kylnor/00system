@@ -9,7 +9,7 @@ tools as local MCP clients. The gateway refuses callers with write authority.
 
 ## Live vault setup
 
-Use Linux with Node 22.13+, Bubblewrap (`/usr/bin/bwrap`), and cloudflared. Choose
+Use Linux with Node 22.16+ on 22.x or Node 24+ (SQLite FTS5 required), Bubblewrap (`/usr/bin/bwrap`), and cloudflared. Choose
 absolute paths for the vault, a dedicated gateway state directory outside the
 vault, and a private operator directory outside both. Use one state directory
 per vault. The gateway mounts only `vault.json`, `atlas/`, `sources/`, and `crew/`
