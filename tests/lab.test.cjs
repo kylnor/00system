@@ -14,6 +14,14 @@ const { formatTerminalReport } = require('../lib/lab/report');
 const INDEX_JS = path.resolve(__dirname, '..', 'index.js');
 const EXTRACT_PY = path.resolve(__dirname, '..', 'lib/lab/extract.py');
 
+// Other Lab invocations on the same daemon must not invalidate our cleanup checks.
+function labResources(runtime, kind, pid = process.pid) {
+  const command = kind === 'volumes' ? ['volume', 'ls', '-q'] : ['ps', '-aq'];
+  const result = spawnSync(runtime, [...command, '--filter', `name=00lab-${pid}-`], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
 function tempDir(prefix = '00lab-test-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   fs.chmodSync(dir, 0o700);
@@ -190,9 +198,9 @@ test('live two-stage offline container inspect isolates target and cleans up eph
       'package.json': JSON.stringify({ name: 'sketchy', scripts: { postinstall: 'echo boom' } }),
     });
 
-    const beforeVols = spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
+    const beforeVols = labResources(runtime, 'volumes');
     const report = await inspectTarget(dir, { runtime });
-    const afterVols = spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
+    const afterVols = labResources(runtime, 'volumes');
 
     assert.equal(report.isolated, true);
     assert.equal(report.runtime, runtime);
@@ -574,8 +582,8 @@ with zipfile.ZipFile(${JSON.stringify(badZip)}, 'w') as z:
 `], { encoding: 'utf8' });
     assert.equal(mk.status, 0, mk.stderr);
 
-    const beforeVols = spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
-    const beforeCtrs = spawnSync(runtime, ['ps', '-aq', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
+    const beforeVols = labResources(runtime, 'volumes');
+    const beforeCtrs = labResources(runtime, 'containers');
 
     await assert.rejects(
       () => inspectTarget(badZip, { runtime }),
@@ -586,8 +594,8 @@ with zipfile.ZipFile(${JSON.stringify(badZip)}, 'w') as z:
       },
     );
 
-    const afterVols = spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
-    const afterCtrs = spawnSync(runtime, ['ps', '-aq', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
+    const afterVols = labResources(runtime, 'volumes');
+    const afterCtrs = labResources(runtime, 'containers');
     assert.equal(afterVols, beforeVols, 'Failed container staging must remove ephemeral volume');
     assert.equal(afterCtrs, beforeCtrs, 'Failed container staging must leave zero 00lab-* containers');
   } finally {
@@ -608,8 +616,8 @@ test('live container inspect cleans up containers and volumes on timeout and SIG
     for (let i = 0; i < 40; i++) files[`f${i}.js`] = `console.log(${i});\n`;
     writeFiles(dir, files);
 
-    const beforeVols = spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
-    const beforeCtrs = spawnSync(runtime, ['ps', '-aq', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim();
+    const beforeVols = labResources(runtime, 'volumes');
+    const beforeCtrs = labResources(runtime, 'containers');
 
     // 1. Tight timeout forces container kill + removal + volume removal.
     await assert.rejects(
@@ -617,12 +625,12 @@ test('live container inspect cleans up containers and volumes on timeout and SIG
       /timed out|failed/,
     );
     assert.equal(
-      spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim(),
+      labResources(runtime, 'volumes'),
       beforeVols,
       'Timed-out inspect must remove ephemeral volume',
     );
     assert.equal(
-      spawnSync(runtime, ['ps', '-aq', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim(),
+      labResources(runtime, 'containers'),
       beforeCtrs,
       'Timed-out inspect must leave zero 00lab-* containers',
     );
@@ -631,18 +639,22 @@ test('live container inspect cleans up containers and volumes on timeout and SIG
     const child = spawn(process.execPath, [
       '--no-warnings=ExperimentalWarning', INDEX_JS, 'lab', 'inspect', dir,
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const closed = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', resolve);
+    });
     await new Promise(resolve => setTimeout(resolve, 150));
-    child.kill('SIGTERM');
-    await new Promise(resolve => child.on('close', resolve));
+    assert.ok(child.kill('SIGTERM'), 'Test child must still be running at SIGTERM');
+    await closed;
 
     assert.equal(
-      spawnSync(runtime, ['volume', 'ls', '-q', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim(),
-      beforeVols,
+      labResources(runtime, 'volumes', child.pid),
+      '',
       'SIGTERM during inspect must remove ephemeral volume',
     );
     assert.equal(
-      spawnSync(runtime, ['ps', '-aq', '--filter', 'name=00lab-'], { encoding: 'utf8' }).stdout.trim(),
-      beforeCtrs,
+      labResources(runtime, 'containers', child.pid),
+      '',
       'SIGTERM during inspect must leave zero 00lab-* containers',
     );
   } finally {
