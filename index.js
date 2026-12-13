@@ -3,10 +3,11 @@
 
 // Check Node version BEFORE loading any module that may touch node:sqlite.
 const [major, minor] = process.versions.node.split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 13)) {
+// Official Node 22 builds gained FTS5 in 22.16. Node 23 never shipped it.
+if (major < 22 || (major === 22 && minor < 16) || major === 23) {
   process.stderr.write(
-    `00system requires Node.js >= 22.13.0 (found ${process.versions.node}). ` +
-    'Upgrade Node or pass the full path to a Node 22.13+ binary.\n',
+    `00system requires Node.js 22.16+ on 22.x or Node.js 24+ with SQLite FTS5 (found ${process.versions.node}). ` +
+    'Upgrade Node or pass the full path to a supported Node binary.\n',
   );
   process.exit(1);
 }

@@ -2,7 +2,7 @@
 
 A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.
 
-The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture hooks use POSIX shell syntax. Requires Node.js `>= 22.13.0` (built-in SQLite FTS5) and zero LLM API keys.
+The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture hooks use POSIX shell syntax. Use Node.js 22.16.0 or later in the 22.x line, or Node.js 24 or newer, with SQLite FTS5 enabled. Official Node 23 builds lack FTS5. Setup checks support before creating a vault. No LLM API keys are required.
 
 ## Quick start
 
