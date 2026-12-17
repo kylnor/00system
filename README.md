@@ -79,11 +79,15 @@ On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recal
 
 ```bash
 # Two-stage disposable offline container (falls back to read-only static scan if Docker/Podman is absent)
+# Exit codes: 0 CLEAN, 1 error, 2 HIGH_RISK, 3 CAUTION, 4 INCOMPLETE
 00system lab inspect https://github.com/someone/sketchy-repo
 00system lab inspect ./downloaded.zip
 00system lab inspect ./local-folder --json
 
-# Drop into an offline throwaway container shell (exit destroys everything)
+# Open a verified offline shell bound to a fresh complete CLEAN receipt (cannot combine with --net)
+00system lab shell https://github.com/someone/sketchy-repo --expect labv1:sha256:...
+
+# Or drop into an unverified offline throwaway container shell for explicit investigation (exit destroys everything)
 00system lab shell https://github.com/someone/sketchy-repo
 ```
 
