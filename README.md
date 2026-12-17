@@ -79,13 +79,19 @@ On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recal
 
 ```bash
 # Two-stage disposable offline container (falls back to read-only static scan if Docker/Podman is absent)
+# Exit codes: 0 CLEAN, 1 error, 2 HIGH_RISK, 3 CAUTION, 4 INCOMPLETE
 00system lab inspect https://github.com/someone/sketchy-repo
 00system lab inspect ./downloaded.zip
 00system lab inspect ./local-folder --json
 
-# Drop into an offline throwaway container shell (exit destroys everything)
+# Open a verified offline shell bound to a trusted CLEAN report's receipt (re-fetches Git once, cannot combine with --net)
+00system lab shell https://github.com/someone/sketchy-repo --expect labv1:sha256:...
+
+# Or drop into an unverified offline throwaway container shell for explicit investigation (exit destroys everything)
 00system lab shell https://github.com/someone/sketchy-repo
 ```
+
+A receipt (`labv1:sha256:...`) identifies staged content only — not a verdict by itself — and is emitted only when the canonical tree snapshot completes (targets exceeding canonical tree limits still report all findings with exit `2` or `4`, emit `null` identity/receipt, and cannot pass verified `lab shell --expect`), so pair `--expect <receipt>` with a trusted `inspect` report you reviewed. Verified handoff still stages once (re-fetching a Git URL once into a fresh volume), runs an offline read-only scan, and opens the offline shell on that exact same volume only when a valid identity and receipt match and the fresh scan is complete `CLEAN`. Remote Git URL inspection and `lab shell` require Docker or Podman; install or start a container runtime instead of cloning untrusted repositories manually outside the Lab.
 
 ### Daily rounds and Zero (household manager)
 

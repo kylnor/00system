@@ -4,6 +4,7 @@
 import argparse
 import bz2
 import gzip
+import hashlib
 import json
 import lzma
 import os
@@ -81,6 +82,10 @@ class BoundedTarStream:
 
 
 def validate_rel_path(raw_name: str, dest_root: pathlib.Path, max_depth: int):
+    try:
+        raw_name.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ArchiveError("archive_path_unsafe", "Non-UTF-8 archive member path refused.") from exc
     if "\x00" in raw_name:
         raise ArchiveError("archive_path_unsafe", "Unsafe NUL byte in archive member path.")
     name = raw_name.replace("\\", "/")
@@ -104,13 +109,15 @@ def validate_rel_path(raw_name: str, dest_root: pathlib.Path, max_depth: int):
     return target, parts
 
 
-def reserve_dirs(parts: list[str], is_dir: bool, created_dirs: set, max_dirs: int):
+def reserve_dirs(parts: list[str], is_dir: bool, created_dirs: set, seen_files: set, max_dirs: int):
     dir_depth = len(parts) if is_dir else len(parts) - 1
     if dir_depth <= 0:
         return
     new_prefixes = []
     for i in range(1, dir_depth + 1):
         prefix = tuple(parts[:i])
+        if prefix in seen_files:
+            raise ArchiveError("archive_duplicate_entry", "File and directory path collision refused in archive.")
         if prefix not in created_dirs:
             new_prefixes.append(prefix)
     if len(created_dirs) + len(new_prefixes) > max_dirs:
@@ -118,8 +125,21 @@ def reserve_dirs(parts: list[str], is_dir: bool, created_dirs: set, max_dirs: in
     created_dirs.update(new_prefixes)
 
 
+def ensure_dirs(dest_root: pathlib.Path, parts: list[str], is_dir: bool):
+    dir_depth = len(parts) if is_dir else len(parts) - 1
+    cur = dest_root
+    for i in range(dir_depth):
+        cur = cur / parts[i]
+        cur.mkdir(exist_ok=True)
+        os.chmod(cur, 0o755)
+
+
+def normalized_file_mode(unix_mode: int) -> int:
+    return 0o755 if (unix_mode & 0o111) else 0o644
+
+
 def open_dest_file(target: pathlib.Path):
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(target, flags, 0o644)
     return os.fdopen(fd, "wb")
 
@@ -218,6 +238,8 @@ def extract_zip(
     files = 0
     total_bytes = 0
     created_dirs = set()
+    explicit_dirs = set()
+    seen_files = set()
 
     # Open the private snapshot ONCE and share the exact file object across preflight and ZipFile extraction.
     with open(archive_path, "rb") as fh:
@@ -242,21 +264,41 @@ def extract_zip(
                 if stat.S_ISFIFO(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or stat.S_ISSOCK(mode):
                     raise ArchiveError("archive_special_file_refused", "Special device entry refused in ZIP archive.")
 
-                target, parts = validate_rel_path(info.filename, dest_root, max_depth)
+                raw_name = getattr(info, "orig_filename", info.filename)
+                if not isinstance(raw_name, str) or "\x00" in raw_name:
+                    raise ArchiveError("archive_path_unsafe", "Unsafe NUL byte in archive member path.")
+                if raw_name.replace("\\", "/") != info.filename.replace("\\", "/"):
+                    raise ArchiveError("archive_path_unsafe", "Ambiguous ZIP member path refused.")
+
+                target, parts = validate_rel_path(raw_name, dest_root, max_depth)
                 if target is None:
                     continue
 
+                key = tuple(parts)
                 if info.is_dir():
-                    reserve_dirs(parts, True, created_dirs, max_dirs)
-                    target.mkdir(parents=True, exist_ok=True)
+                    if key in explicit_dirs:
+                        raise ArchiveError("archive_duplicate_entry", "Duplicate directory entry refused in ZIP archive.")
+                    reserve_dirs(parts, True, created_dirs, seen_files, max_dirs)
+                    explicit_dirs.add(key)
+                    ensure_dirs(dest_root, parts, True)
                     continue
+
+                if stat.S_ISDIR(mode):
+                    raise ArchiveError("archive_corrupt", "Ambiguous directory entry in ZIP archive.")
+                if key in seen_files or key in created_dirs:
+                    raise ArchiveError("archive_duplicate_entry", "Duplicate or colliding entry path refused in ZIP archive.")
 
                 if info.file_size > max_bytes - total_bytes:
                     raise ArchiveError("archive_size_limit_exceeded", f"Archive exceeds maximum unpacked size ({max_bytes} bytes).")
-                reserve_dirs(parts, False, created_dirs, max_dirs)
+                reserve_dirs(parts, False, created_dirs, seen_files, max_dirs)
+                seen_files.add(key)
                 files += 1
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info, "r") as src, open_dest_file(target) as dst:
+                ensure_dirs(dest_root, parts, False)
+                try:
+                    src_ctx = zf.open(info, "r")
+                except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+                    raise ArchiveError("archive_corrupt", "Malformed or unsupported ZIP member.") from exc
+                with src_ctx as src, open_dest_file(target) as dst:
                     while True:
                         chunk = src.read(CHUNK_SIZE)
                         if not chunk:
@@ -265,7 +307,7 @@ def extract_zip(
                         if total_bytes > max_bytes:
                             raise ArchiveError("archive_size_limit_exceeded", f"Archive exceeds maximum unpacked size ({max_bytes} bytes).")
                         dst.write(chunk)
-                os.chmod(target, 0o644)
+                os.chmod(target, normalized_file_mode(mode))
 
     return {
         "ok": True,
@@ -289,6 +331,14 @@ def open_decompressed_tar_stream(archive_path: pathlib.Path):
     return open(archive_path, "rb")
 
 
+def is_transport_root_entry(member: tarfile.TarInfo) -> bool:
+    return (
+        member.isdir()
+        and not (member.issym() or member.islnk() or member.isdev() or member.isfifo())
+        and member.name in (".", "./")
+    )
+
+
 def extract_tar(
     archive_path: pathlib.Path,
     dest_root: pathlib.Path,
@@ -297,14 +347,19 @@ def extract_tar(
     max_depth: int,
     max_bytes: int,
     max_header_bytes: int,
+    allow_single_root_entry: bool = False,
 ):
     entries = 0
     files = 0
     total_bytes = 0
     created_dirs = set()
+    explicit_dirs = set()
+    seen_files = set()
+    skipped_root_entry = False
 
     # Cap total decompressed stream bytes (file payload budget + bounded tar header overhead) BEFORE tarfile reads.
-    overhead_cap = min(max_files * 1024 + 65536, 32 * 1024 * 1024)
+    overhead_entries = max_files + (1 if allow_single_root_entry else 0)
+    overhead_cap = min(overhead_entries * 1024 + 65536, 32 * 1024 * 1024)
     raw_stream = open_decompressed_tar_stream(archive_path)
     bounded = BoundedTarStream(raw_stream, max_total_bytes=max_bytes + overhead_cap, max_header_bytes=max_header_bytes)
 
@@ -328,6 +383,10 @@ def extract_tar(
                 if member is None:
                     break
 
+                if allow_single_root_entry and not skipped_root_entry and entries == 0 and is_transport_root_entry(member):
+                    skipped_root_entry = True
+                    continue
+
                 entries += 1
                 if entries > max_files:
                     raise ArchiveError("archive_entry_limit_exceeded", f"Archive exceeds maximum entry count ({max_files}).")
@@ -340,20 +399,28 @@ def extract_tar(
                 if target is None:
                     continue
 
+                key = tuple(parts)
                 if member.isdir():
-                    reserve_dirs(parts, True, created_dirs, max_dirs)
-                    target.mkdir(parents=True, exist_ok=True)
+                    if key in explicit_dirs:
+                        raise ArchiveError("archive_duplicate_entry", "Duplicate directory entry refused in tar archive.")
+                    reserve_dirs(parts, True, created_dirs, seen_files, max_dirs)
+                    explicit_dirs.add(key)
+                    ensure_dirs(dest_root, parts, True)
                     continue
 
                 if not member.isfile():
                     raise ArchiveError("archive_special_file_refused", "Unsupported non-regular tar entry refused.")
 
+                if key in seen_files or key in created_dirs:
+                    raise ArchiveError("archive_duplicate_entry", "Duplicate or colliding entry path refused in tar archive.")
+
                 if member.size < 0 or member.size > max_bytes - total_bytes:
                     raise ArchiveError("archive_size_limit_exceeded", f"Archive exceeds maximum unpacked size ({max_bytes} bytes).")
 
-                reserve_dirs(parts, False, created_dirs, max_dirs)
+                reserve_dirs(parts, False, created_dirs, seen_files, max_dirs)
+                seen_files.add(key)
                 files += 1
-                target.parent.mkdir(parents=True, exist_ok=True)
+                ensure_dirs(dest_root, parts, False)
                 bounded.enter_payload()
                 src = tf.extractfile(member)
                 if src is None:
@@ -367,7 +434,7 @@ def extract_tar(
                         if total_bytes > max_bytes:
                             raise ArchiveError("archive_size_limit_exceeded", f"Archive exceeds maximum unpacked size ({max_bytes} bytes).")
                         dst.write(chunk)
-                os.chmod(target, 0o644)
+                os.chmod(target, normalized_file_mode(member.mode))
     finally:
         bounded.close()
 
@@ -399,6 +466,11 @@ def main():
     parser.add_argument("--max-cd-bytes", type=int, default=DEFAULT_MAX_CD_BYTES)
     parser.add_argument("--max-header-bytes", type=int, default=DEFAULT_MAX_HEADER_BYTES)
     parser.add_argument("--temp-dir", default=None, help="Private directory for temporary input snapshot")
+    parser.add_argument(
+        "--allow-single-root-entry",
+        action="store_true",
+        help="Allow one leading '.'/'./' transport root directory entry in trusted snapshot tar streams",
+    )
     args = parser.parse_args()
 
     dest_root = pathlib.Path(args.dest)
@@ -428,6 +500,7 @@ def main():
         snap_fd, snap_path = tempfile.mkstemp(prefix=".00lab-snap-", suffix=".bin", dir=str(snap_dir))
         temp_archive = pathlib.Path(snap_path)
         written = 0
+        archive_hasher = hashlib.sha256()
         if args.archive == "-":
             with os.fdopen(snap_fd, "wb") as out:
                 while True:
@@ -437,9 +510,10 @@ def main():
                     written += len(chunk)
                     if written > args.max_bytes:
                         raise ArchiveError("archive_input_too_large", f"Archive stream exceeds maximum size ({args.max_bytes} bytes).")
+                    archive_hasher.update(chunk)
                     out.write(chunk)
         else:
-            src_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            src_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             try:
                 src_fd = os.open(args.archive, src_flags)
             except OSError as exc:
@@ -458,8 +532,10 @@ def main():
                     written += len(chunk)
                     if written > args.max_bytes:
                         raise ArchiveError("archive_input_too_large", f"Archive input exceeds maximum size ({args.max_bytes} bytes).")
+                    archive_hasher.update(chunk)
                     out.write(chunk)
         archive_path = temp_archive
+        archive_sha256 = archive_hasher.hexdigest()
 
         fmt = args.format
         if fmt == "auto":
@@ -484,7 +560,10 @@ def main():
                 args.max_depth,
                 args.max_bytes,
                 args.max_header_bytes,
+                allow_single_root_entry=args.allow_single_root_entry,
             )
+        result["archive_sha256"] = archive_sha256
+        result["archive_bytes"] = written
         print(json.dumps(result))
     except ArchiveError as exc:
         print(json.dumps({"ok": False, "code": exc.code, "error": str(exc)}), file=sys.stderr)
