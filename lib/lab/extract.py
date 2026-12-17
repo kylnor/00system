@@ -264,7 +264,13 @@ def extract_zip(
                 if stat.S_ISFIFO(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or stat.S_ISSOCK(mode):
                     raise ArchiveError("archive_special_file_refused", "Special device entry refused in ZIP archive.")
 
-                target, parts = validate_rel_path(info.filename, dest_root, max_depth)
+                raw_name = getattr(info, "orig_filename", info.filename)
+                if not isinstance(raw_name, str) or "\x00" in raw_name:
+                    raise ArchiveError("archive_path_unsafe", "Unsafe NUL byte in archive member path.")
+                if raw_name.replace("\\", "/") != info.filename.replace("\\", "/"):
+                    raise ArchiveError("archive_path_unsafe", "Ambiguous ZIP member path refused.")
+
+                target, parts = validate_rel_path(raw_name, dest_root, max_depth)
                 if target is None:
                     continue
 
@@ -288,7 +294,11 @@ def extract_zip(
                 seen_files.add(key)
                 files += 1
                 ensure_dirs(dest_root, parts, False)
-                with zf.open(info, "r") as src, open_dest_file(target) as dst:
+                try:
+                    src_ctx = zf.open(info, "r")
+                except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+                    raise ArchiveError("archive_corrupt", "Malformed or unsupported ZIP member.") from exc
+                with src_ctx as src, open_dest_file(target) as dst:
                     while True:
                         chunk = src.read(CHUNK_SIZE)
                         if not chunk:
@@ -483,7 +493,7 @@ def main():
                     archive_hasher.update(chunk)
                     out.write(chunk)
         else:
-            src_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            src_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             try:
                 src_fd = os.open(args.archive, src_flags)
             except OSError as exc:

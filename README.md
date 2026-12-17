@@ -84,12 +84,14 @@ On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recal
 00system lab inspect ./downloaded.zip
 00system lab inspect ./local-folder --json
 
-# Open a verified offline shell bound to a fresh complete CLEAN receipt (cannot combine with --net)
+# Open a verified offline shell bound to a trusted CLEAN report's receipt (re-fetches Git once, cannot combine with --net)
 00system lab shell https://github.com/someone/sketchy-repo --expect labv1:sha256:...
 
 # Or drop into an unverified offline throwaway container shell for explicit investigation (exit destroys everything)
 00system lab shell https://github.com/someone/sketchy-repo
 ```
+
+A receipt (`labv1:sha256:...`) identifies staged content only — not a verdict by itself — so pair `--expect <receipt>` with a trusted `inspect` report you reviewed. Verified handoff still stages once (re-fetching a Git URL once into a fresh volume), runs an offline read-only scan, and opens the offline shell on that exact same volume only when the receipt matches and the fresh scan is complete `CLEAN`. Remote Git URL inspection and `lab shell` require Docker or Podman; install or start a container runtime instead of cloning untrusted repositories manually outside the Lab.
 
 ### Daily rounds and Zero (household manager)
 

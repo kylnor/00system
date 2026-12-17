@@ -416,6 +416,26 @@ test('scanner catches pyproject.toml custom backends, curl/wget upload sinks, ov
     assert.equal(isVolumeMissingResult({ status: 0, stderr: '' }, '00lab-x'), false);
     assert.equal(isVolumeMissingResult({ status: 1, stderr: 'Error response from daemon: get 00lab-x: no such volume' }, '00lab-x'), true);
     assert.equal(isVolumeMissingResult({ status: 1, stderr: 'Error: no such volume 00lab-x' }, '00lab-x'), true);
+    assert.equal(
+      isVolumeMissingResult({ status: 1, stderr: 'Error response from daemon: volume 00lab-3819072-7b1807c0-ae3 not found' }, '00lab-3819072-7b1807c0-ae3'),
+      true,
+    );
+    assert.equal(
+      isVolumeMissingResult({ status: 1, stderr: 'Error response from daemon: volume 00lab-other not found' }, '00lab-x'),
+      false,
+    );
+    assert.equal(
+      isVolumeMissingResult({ status: 1, stderr: 'Error response from daemon: volume 00lab-X not found' }, '00lab-x'),
+      false,
+    );
+    assert.equal(
+      isVolumeMissingResult({ status: 1, stderr: 'Error response from daemon: volume 00lab-x2 not found' }, '00lab-x'),
+      false,
+    );
+    assert.equal(
+      isVolumeMissingResult({ status: 1, stderr: 'permission denied\nError response from daemon: volume 00lab-x not found' }, '00lab-x'),
+      false,
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -522,6 +542,22 @@ with zipfile.ZipFile(${JSON.stringify(decoyZip)}, 'w') as z:
     const rDecoy = spawnSync('python3', [EXTRACT_PY, decoyZip, path.join(dir, 'out-decoy'), '--format', 'zip'], { encoding: 'utf8' });
     assert.notEqual(rDecoy.status, 0);
     assert.equal(JSON.parse(rDecoy.stderr.trim()).code, 'archive_corrupt');
+
+    // Ambiguous ZIP member containing an embedded NUL byte in orig_filename (silently truncated by zipfile's info.filename) must be rejected.
+    const nulZip = path.join(dir, 'nul-name.zip');
+    const mkNul = spawnSync('python3', ['-c', `
+import io, zipfile
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w') as z:
+    z.writestr('safe.txt_evil', 'hello\\n')
+raw = buf.getvalue().replace(b'safe.txt_evil', b'safe.txt\\x00evil')
+with open(${JSON.stringify(nulZip)}, 'wb') as fh:
+    fh.write(raw)
+`], { encoding: 'utf8' });
+    assert.equal(mkNul.status, 0, mkNul.stderr);
+    const rNul = spawnSync('python3', [EXTRACT_PY, nulZip, path.join(dir, 'out-nul'), '--format', 'zip'], { encoding: 'utf8' });
+    assert.notEqual(rNul.status, 0);
+    assert.equal(JSON.parse(rNul.stderr.trim()).code, 'archive_path_unsafe');
 
     // Local archive inspection with --temp-dir leaves zero orphaned snapshot files in temp dir or parent.
     const snapParent = path.join(dir, 'snap-scope');

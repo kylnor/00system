@@ -8,7 +8,14 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const { scanDirectory, sanitizeForAgentJson } = require('../lib/lab/scanner');
-const { detectRuntime, IMAGE_NAME, inspectTarget, openShell } = require('../lib/lab/container');
+const {
+  detectRuntime,
+  IMAGE_NAME,
+  snapshotLocalDirectory,
+  createPrivateSnapshotDir,
+  inspectTarget,
+  openShell,
+} = require('../lib/lab/container');
 const { formatTerminalReport } = require('../lib/lab/report');
 const { parseLabArgs } = require('../lib/lab/cli');
 const {
@@ -530,9 +537,11 @@ test('live Docker verified shell succeeds on matching CLEAN dir/archive, preserv
     assert.equal(execDriftRes.status, 1);
     assert.equal(execDriftRes.stdout.includes('SHOULD_NEVER_RUN'), false);
     assert.match(execDriftRes.stderr, /VERIFICATION FAILED/);
+    assert.equal(labResources(runtime, 'volumes', execDriftRes.pid), '', 'Exec-drift refusal must remove ephemeral volume');
+    assert.equal(labResources(runtime, 'containers', execDriftRes.pid), '', 'Exec-drift refusal must remove containers');
     fs.chmodSync(path.join(proj, 'bin/run.sh'), 0o755);
 
-    // 5. Verified shell REFUSES when file bytes change at same path (shell never runs)
+    // 5. Verified shell REFUSES when file bytes change at same path (shell never runs) and removes ephemeral volume
     fs.writeFileSync(path.join(proj, 'README.md'), '# Tampered\n');
     const byteDriftRes = runCli(
       ['shell', proj, '--expect', containerRep.receipt],
@@ -541,6 +550,16 @@ test('live Docker verified shell succeeds on matching CLEAN dir/archive, preserv
     assert.equal(byteDriftRes.status, 1);
     assert.equal(byteDriftRes.stdout.includes('SHOULD_NEVER_RUN'), false);
     assert.match(byteDriftRes.stderr, /VERIFICATION FAILED/);
+    assert.equal(labResources(runtime, 'volumes', byteDriftRes.pid), '', 'Byte-drift refusal must remove ephemeral volume');
+    assert.equal(labResources(runtime, 'containers', byteDriftRes.pid), '', 'Byte-drift refusal must remove containers');
+
+    // In-process mismatch check confirms structured refusal + verified volume removal
+    const directMismatch = await openShell(proj, { runtime, expect: containerRep.receipt });
+    assert.equal(directMismatch.state, 'refused');
+    assert.equal(directMismatch.reason, 'receipt_mismatch');
+    assert.equal(directMismatch.volume_removed, true);
+    assert.equal(labResources(runtime, 'volumes'), beforeVols, 'In-process receipt mismatch must remove ephemeral volume');
+    assert.equal(labResources(runtime, 'containers'), beforeCtrs, 'In-process receipt mismatch must remove containers');
 
     // 6. Verified shell REFUSES on CAUTION, INCOMPLETE, and HIGH_RISK even with their matching receipts
     const cautionDir = path.join(dir, 'caution');
@@ -550,6 +569,7 @@ test('live Docker verified shell succeeds on matching CLEAN dir/archive, preserv
     const cautionShell = runCli(['shell', cautionDir, '--expect', cautionRep.receipt], { input: 'echo SHOULD_NEVER_RUN\n' });
     assert.equal(cautionShell.status, 3);
     assert.equal(cautionShell.stdout.includes('SHOULD_NEVER_RUN'), false);
+    assert.equal(labResources(runtime, 'volumes', cautionShell.pid), '', 'CAUTION refusal must remove ephemeral volume');
 
     const gapDir = path.join(dir, 'gap');
     writeFiles(gapDir, { 'doc.pdf': '%PDF-1.7\n%\xe2\xe3\xcf\xd3\n' });
@@ -558,6 +578,7 @@ test('live Docker verified shell succeeds on matching CLEAN dir/archive, preserv
     const gapShell = runCli(['shell', gapDir, '--expect', gapRep.receipt], { input: 'echo SHOULD_NEVER_RUN\n' });
     assert.equal(gapShell.status, 4);
     assert.equal(gapShell.stdout.includes('SHOULD_NEVER_RUN'), false);
+    assert.equal(labResources(runtime, 'volumes', gapShell.pid), '', 'INCOMPLETE refusal must remove ephemeral volume');
 
     const highDir = path.join(dir, 'high');
     writeFiles(highDir, { 'package.json': JSON.stringify({ name: 'bad', scripts: { postinstall: 'echo pwn' } }) });
@@ -566,6 +587,7 @@ test('live Docker verified shell succeeds on matching CLEAN dir/archive, preserv
     const highShell = runCli(['shell', highDir, '--expect', highRep.receipt], { input: 'echo SHOULD_NEVER_RUN\n' });
     assert.equal(highShell.status, 2);
     assert.equal(highShell.stdout.includes('SHOULD_NEVER_RUN'), false);
+    assert.equal(labResources(runtime, 'volumes', highShell.pid), '', 'HIGH_RISK refusal must remove ephemeral volume');
 
     // 7. Archive verified shell succeeds on matching archive and refuses repacked archive with identical files
     const zip1 = path.join(dir, 'clean1.zip');
@@ -588,6 +610,8 @@ with zipfile.ZipFile(${JSON.stringify(zip2)}, 'w', compression=zipfile.ZIP_DEFLA
     const zipMismatch = runCli(['shell', zip2, '--expect', zip1Rep.receipt], { input: 'echo SHOULD_NEVER_RUN\n' });
     assert.equal(zipMismatch.status, 1);
     assert.equal(zipMismatch.stdout.includes('SHOULD_NEVER_RUN'), false);
+    assert.equal(labResources(runtime, 'volumes', zipMismatch.pid), '', 'Archive mismatch refusal must remove ephemeral volume');
+    assert.equal(labResources(runtime, 'containers', zipMismatch.pid), '', 'Archive mismatch refusal must remove containers');
 
     // 8. Timeout during verified shell fails closed and cleans up volume
     await assert.rejects(
@@ -693,6 +717,8 @@ test('live Docker real Git clone is repeatable, binds commit+tree, stages once, 
     assert.equal(shellOldReceipt.status, 1);
     assert.equal(shellOldReceipt.stdout.includes('SHOULD_NEVER_RUN'), false);
     assert.match(shellOldReceipt.stderr, /VERIFICATION FAILED/);
+    assert.equal(labResources(runtime, 'volumes', shellOldReceipt.pid), '', 'Git commit mismatch refusal must remove ephemeral volume');
+    assert.equal(labResources(runtime, 'containers', shellOldReceipt.pid), '', 'Git commit mismatch refusal must remove containers');
 
     // New inspect matches new commit and produces a distinct receipt
     const repNew = await inspectTarget(server.url, { runtime, timeoutMs: 30_000 });
@@ -753,4 +779,282 @@ test('receipt binds policy version and source kind independently of tree digest'
   assert.notEqual(rDir, rArch);
   assert.notEqual(rDir, rGit);
   assert.notEqual(rArch, rGit);
+});
+
+test('ambiguous local backslash component names fail closed in both container and standalone paths without leaking raw paths', async () => {
+  const runtime = detectRuntime();
+  const dir = tempDir();
+  try {
+    const literalName = 'a\\SECRET_BACKSLASH_NAME.txt';
+    fs.writeFileSync(path.join(dir, literalName), 'same bytes\n');
+
+    assert.throws(() => hashCanonicalTree(dir), err => err.code === 'tree_ambiguous_path');
+
+    await assert.rejects(
+      () => inspectTarget(dir, { noContainer: true }),
+      err => {
+        assert.match(err.message, /ambiguous or invalid path/);
+        assert.equal(err.message.includes('SECRET_BACKSLASH_NAME'), false);
+        return true;
+      },
+    );
+
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      const beforeCtrs = labResources(runtime, 'containers');
+      await assert.rejects(
+        () => inspectTarget(dir, { runtime }),
+        err => {
+          assert.match(err.message, /ambiguous or invalid path/);
+          assert.equal(err.message.includes('SECRET_BACKSLASH_NAME'), false);
+          return true;
+        },
+      );
+      assert.equal(labResources(runtime, 'volumes'), beforeVols, 'Refused ambiguous-path inspect must remove ephemeral volume');
+      assert.equal(labResources(runtime, 'containers'), beforeCtrs, 'Refused ambiguous-path inspect must leave zero containers');
+    }
+
+    // Moving to a nested directory succeeds cleanly with identical receipts across both paths
+    fs.mkdirSync(path.join(dir, 'a'));
+    fs.renameSync(path.join(dir, literalName), path.join(dir, 'a', 'b.txt'));
+    const localRep = await inspectTarget(dir, { noContainer: true });
+    assert.equal(localRep.verdict, 'CLEAN');
+    assert.ok(isValidReceipt(localRep.receipt));
+    if (runtime) {
+      const containerRep = await inspectTarget(dir, { runtime });
+      assert.equal(containerRep.verdict, 'CLEAN');
+      assert.equal(containerRep.receipt, localRep.receipt);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('private snapshot rejects hardlinks, same-size and stat modifications during copy, quotas, keeps snapshots outside input, and does not suggest manual git clone', async () => {
+  const runtime = detectRuntime();
+  const dir = tempDir();
+  try {
+    // 1. Remote Git URL without container runtime fails closed and does NOT suggest manual host cloning
+    await assert.rejects(
+      () => inspectTarget('https://example.test/untrusted.git', { noContainer: true }),
+      err => {
+        assert.match(err.message, /requires Docker or Podman/);
+        assert.equal(/clone manually/i.test(err.message), false, 'Must not suggest cloning manually outside Lab');
+        return true;
+      },
+    );
+
+    // 2. Hardlinked files fail closed in both --no-container and live container modes
+    const hardlinkDir = path.join(dir, 'hardlink-proj');
+    writeFiles(hardlinkDir, { 'orig.txt': 'hello hardlink\n' });
+    fs.linkSync(path.join(hardlinkDir, 'orig.txt'), path.join(hardlinkDir, 'HARDLINK_ALIAS_SECRET.txt'));
+
+    await assert.rejects(
+      () => inspectTarget(hardlinkDir, { noContainer: true }),
+      err => {
+        assert.match(err.message, /hardlinked file refused/);
+        assert.equal(err.message.includes('HARDLINK_ALIAS_SECRET'), false);
+        return true;
+      },
+    );
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      await assert.rejects(
+        () => inspectTarget(hardlinkDir, { runtime }),
+        err => {
+          assert.match(err.message, /hardlinked file refused/);
+          assert.equal(err.message.includes('HARDLINK_ALIAS_SECRET'), false);
+          return true;
+        },
+      );
+      assert.equal(labResources(runtime, 'volumes'), beforeVols);
+    }
+
+    // 3. Same-size modification during copy (even with preserved mtime) fails closed in snapshotLocalDirectory
+    const raceDir = path.join(dir, 'race-proj');
+    const raceFile = path.join(raceDir, 'SECRET_RACE_FILE.bin');
+    const payloadA = Buffer.alloc(131_072, 0x41); // 128 KiB (> 1 read chunk)
+    const payloadB = Buffer.alloc(131_072, 0x42);
+    fs.mkdirSync(raceDir);
+    fs.writeFileSync(raceFile, payloadA);
+    const origStat = fs.statSync(raceFile);
+
+    const raceDst = path.join(dir, 'race-dst');
+    fs.mkdirSync(raceDst);
+    const origReadSync = fs.readSync;
+    let mutated = false;
+    fs.readSync = function wrappedReadSync(fd, buffer, offset, length, position) {
+      const res = origReadSync.call(fs, fd, buffer, offset, length, position);
+      if (!mutated && res > 0 && position === 0) {
+        mutated = true;
+        // Overwrite with identical length and restore original atime/mtime to simulate same-tick same-size overwrite
+        const wfd = fs.openSync(raceFile, 'r+');
+        try {
+          fs.writeSync(wfd, payloadB, 0, payloadB.length, 0);
+        } finally {
+          fs.closeSync(wfd);
+        }
+        fs.utimesSync(raceFile, origStat.atime, origStat.mtime);
+      }
+      return res;
+    };
+    try {
+      assert.throws(
+        () => snapshotLocalDirectory(raceDir, raceDst),
+        err => {
+          assert.match(err.message, /source file changed while snapshotting/);
+          assert.equal(err.message.includes('SECRET_RACE_FILE'), false);
+          return true;
+        },
+      );
+    } finally {
+      fs.readSync = origReadSync;
+    }
+    assert.equal(mutated, true);
+
+    // 4. Mode-only stat change during copy fails closed
+    const modeDst = path.join(dir, 'mode-dst');
+    fs.mkdirSync(modeDst);
+    let chmodded = false;
+    fs.readSync = function wrappedModeReadSync(fd, buffer, offset, length, position) {
+      const res = origReadSync.call(fs, fd, buffer, offset, length, position);
+      if (!chmodded && res > 0 && position === 0) {
+        chmodded = true;
+        fs.chmodSync(raceFile, 0o755);
+      }
+      return res;
+    };
+    try {
+      assert.throws(
+        () => snapshotLocalDirectory(raceDir, modeDst),
+        /source file changed while snapshotting/,
+      );
+    } finally {
+      fs.readSync = origReadSync;
+    }
+    assert.equal(chmodded, true);
+
+    // 5. Private snapshot stays strictly outside target even when TMPDIR points inside target
+    const nestedTmpTarget = path.join(dir, 'with-inner-tmp');
+    const innerTmp = path.join(nestedTmpTarget, 'inner-tmp');
+    writeFiles(nestedTmpTarget, { 'hello.txt': 'ok\n' });
+    fs.mkdirSync(innerTmp, { recursive: true });
+    const prevTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = innerTmp;
+    let createdSnap = null;
+    try {
+      createdSnap = createPrivateSnapshotDir(nestedTmpTarget, '00lab-test-');
+      assert.equal(
+        fs.realpathSync(createdSnap).startsWith(fs.realpathSync(nestedTmpTarget) + path.sep),
+        false,
+        'Private snapshot must never be created inside target directory',
+      );
+      const rep = await inspectTarget(nestedTmpTarget, { noContainer: true });
+      assert.equal(rep.verdict, 'CLEAN');
+      assert.deepEqual(fs.readdirSync(innerTmp), [], 'No snapshot artifacts created inside target TMPDIR');
+    } finally {
+      if (createdSnap) fs.rmSync(createdSnap, { recursive: true, force: true });
+      if (prevTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmpdir;
+    }
+
+    // 6. Quota error in snapshotLocalDirectory fails closed
+    const bigDir = path.join(dir, 'quota-dir');
+    writeFiles(bigDir, { 'a.txt': '1234567890' });
+    await assert.rejects(
+      () => inspectTarget(bigDir, { noContainer: true, limits: { maxBytes: 5 } }),
+      /exceeds maximum staged size/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('archives reject ambiguous NUL ZIP orig_filename and refuse swapped symlinks without following them', async () => {
+  const runtime = detectRuntime();
+  const dir = tempDir();
+  try {
+    // 1. Crafted ZIP with embedded NUL in orig_filename (silently truncated by zipfile's info.filename)
+    const nulZip = path.join(dir, 'nul-orig.zip');
+    const mk = spawnSync('python3', ['-c', `
+import io, zipfile
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w') as z:
+    z.writestr('safe.txt_SECRET_NUL_PAYLOAD', 'hello\\n')
+raw = buf.getvalue().replace(b'safe.txt_SECRET_NUL_PAYLOAD', b'safe.txt\\x00SECRET_NUL_PAYLOAD')
+with open(${JSON.stringify(nulZip)}, 'wb') as fh:
+    fh.write(raw)
+`], { encoding: 'utf8' });
+    assert.equal(mk.status, 0, mk.stderr);
+
+    await assert.rejects(
+      () => inspectTarget(nulZip, { noContainer: true }),
+      err => {
+        assert.match(err.message, /unsafe absolute or NUL member path/);
+        assert.equal(err.message.includes('SECRET_NUL_PAYLOAD'), false);
+        return true;
+      },
+    );
+
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      const beforeCtrs = labResources(runtime, 'containers');
+      await assert.rejects(
+        () => inspectTarget(nulZip, { runtime }),
+        err => {
+          assert.match(err.message, /unsafe absolute or NUL member path/);
+          assert.equal(err.message.includes('SECRET_NUL_PAYLOAD'), false);
+          return true;
+        },
+      );
+      assert.equal(labResources(runtime, 'volumes'), beforeVols);
+      assert.equal(labResources(runtime, 'containers'), beforeCtrs);
+    }
+
+    // 2. Swapped symlink archive cannot be followed by container streaming or local extractor
+    const realZip = path.join(dir, 'real.zip');
+    const swapZip = path.join(dir, 'swap.zip');
+    const mkReal = spawnSync('python3', ['-c', `
+import zipfile
+with zipfile.ZipFile(${JSON.stringify(realZip)}, 'w') as z:
+    z.writestr('ok.txt', 'ok\\n')
+`], { encoding: 'utf8' });
+    assert.equal(mkReal.status, 0, mkReal.stderr);
+
+    // Direct symlink archive is refused before staging
+    fs.symlinkSync(realZip, swapZip);
+    await assert.rejects(() => inspectTarget(swapZip, { noContainer: true }), /symbolic link refused/);
+    if (runtime) {
+      await assert.rejects(() => inspectTarget(swapZip, { runtime }), /symbolic link refused/);
+    }
+
+    // Simulated TOCTOU: path is a regular file at lstatSync, then swapped to a symlink right before openSync
+    fs.unlinkSync(swapZip);
+    fs.copyFileSync(realZip, swapZip);
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      const origOpenSync = fs.openSync;
+      let swapped = false;
+      fs.openSync = function wrappedOpenSync(p, flags, mode) {
+        if (!swapped && p === swapZip) {
+          swapped = true;
+          fs.unlinkSync(swapZip);
+          fs.symlinkSync(realZip, swapZip);
+        }
+        return origOpenSync.call(fs, p, flags, mode);
+      };
+      try {
+        await assert.rejects(
+          () => inspectTarget(swapZip, { runtime }),
+          /input is not a regular file/,
+        );
+      } finally {
+        fs.openSync = origOpenSync;
+      }
+      assert.equal(swapped, true);
+      assert.equal(labResources(runtime, 'volumes'), beforeVols);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
