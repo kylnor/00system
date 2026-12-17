@@ -91,7 +91,7 @@ On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recal
 00system lab shell https://github.com/someone/sketchy-repo
 ```
 
-A receipt (`labv1:sha256:...`) identifies staged content only — not a verdict by itself — so pair `--expect <receipt>` with a trusted `inspect` report you reviewed. Verified handoff still stages once (re-fetching a Git URL once into a fresh volume), runs an offline read-only scan, and opens the offline shell on that exact same volume only when the receipt matches and the fresh scan is complete `CLEAN`. Remote Git URL inspection and `lab shell` require Docker or Podman; install or start a container runtime instead of cloning untrusted repositories manually outside the Lab.
+A receipt (`labv1:sha256:...`) identifies staged content only — not a verdict by itself — and is emitted only when the canonical tree snapshot completes (targets exceeding canonical tree limits still report all findings with exit `2` or `4`, emit `null` identity/receipt, and cannot pass verified `lab shell --expect`), so pair `--expect <receipt>` with a trusted `inspect` report you reviewed. Verified handoff still stages once (re-fetching a Git URL once into a fresh volume), runs an offline read-only scan, and opens the offline shell on that exact same volume only when a valid identity and receipt match and the fresh scan is complete `CLEAN`. Remote Git URL inspection and `lab shell` require Docker or Podman; install or start a container runtime instead of cloning untrusted repositories manually outside the Lab.
 
 ### Daily rounds and Zero (household manager)
 

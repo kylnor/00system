@@ -331,6 +331,14 @@ def open_decompressed_tar_stream(archive_path: pathlib.Path):
     return open(archive_path, "rb")
 
 
+def is_transport_root_entry(member: tarfile.TarInfo) -> bool:
+    return (
+        member.isdir()
+        and not (member.issym() or member.islnk() or member.isdev() or member.isfifo())
+        and member.name in (".", "./")
+    )
+
+
 def extract_tar(
     archive_path: pathlib.Path,
     dest_root: pathlib.Path,
@@ -339,6 +347,7 @@ def extract_tar(
     max_depth: int,
     max_bytes: int,
     max_header_bytes: int,
+    allow_single_root_entry: bool = False,
 ):
     entries = 0
     files = 0
@@ -346,9 +355,11 @@ def extract_tar(
     created_dirs = set()
     explicit_dirs = set()
     seen_files = set()
+    skipped_root_entry = False
 
     # Cap total decompressed stream bytes (file payload budget + bounded tar header overhead) BEFORE tarfile reads.
-    overhead_cap = min(max_files * 1024 + 65536, 32 * 1024 * 1024)
+    overhead_entries = max_files + (1 if allow_single_root_entry else 0)
+    overhead_cap = min(overhead_entries * 1024 + 65536, 32 * 1024 * 1024)
     raw_stream = open_decompressed_tar_stream(archive_path)
     bounded = BoundedTarStream(raw_stream, max_total_bytes=max_bytes + overhead_cap, max_header_bytes=max_header_bytes)
 
@@ -371,6 +382,10 @@ def extract_tar(
                     raise ArchiveError("archive_corrupt", "Malformed or truncated tar stream.") from exc
                 if member is None:
                     break
+
+                if allow_single_root_entry and not skipped_root_entry and entries == 0 and is_transport_root_entry(member):
+                    skipped_root_entry = True
+                    continue
 
                 entries += 1
                 if entries > max_files:
@@ -451,6 +466,11 @@ def main():
     parser.add_argument("--max-cd-bytes", type=int, default=DEFAULT_MAX_CD_BYTES)
     parser.add_argument("--max-header-bytes", type=int, default=DEFAULT_MAX_HEADER_BYTES)
     parser.add_argument("--temp-dir", default=None, help="Private directory for temporary input snapshot")
+    parser.add_argument(
+        "--allow-single-root-entry",
+        action="store_true",
+        help="Allow one leading '.'/'./' transport root directory entry in trusted snapshot tar streams",
+    )
     args = parser.parse_args()
 
     dest_root = pathlib.Path(args.dest)
@@ -540,6 +560,7 @@ def main():
                 args.max_depth,
                 args.max_bytes,
                 args.max_header_bytes,
+                allow_single_root_entry=args.allow_single_root_entry,
             )
         result["archive_sha256"] = archive_sha256
         result["archive_bytes"] = written

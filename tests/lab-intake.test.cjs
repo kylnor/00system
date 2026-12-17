@@ -13,6 +13,7 @@ const {
   IMAGE_NAME,
   snapshotLocalDirectory,
   createPrivateSnapshotDir,
+  finalizeReport,
   inspectTarget,
   openShell,
 } = require('../lib/lab/container');
@@ -1053,6 +1054,384 @@ with zipfile.ZipFile(${JSON.stringify(realZip)}, 'w') as z:
       }
       assert.equal(swapped, true);
       assert.equal(labResources(runtime, 'volumes'), beforeVols);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('tree limit errors preserve findings and omit identity/receipt while non-limit, bad-source, and malformed reports still throw', async () => {
+  const validGitSource = {
+    source_type: 'git_url',
+    git_commit: 'a'.repeat(40),
+    git_tree: 'b'.repeat(40),
+  };
+
+  // 1. All 4 tree limit error codes preserve findings/counts, record a gap independent of existing gaps,
+  //    force coverage_complete=false, and emit null content_identity and receipt.
+  for (const code of ['tree_entry_limit', 'tree_dir_limit', 'tree_depth_limit', 'tree_size_limit']) {
+    for (const hasHigh of [true, false]) {
+      const existingGap = {
+        kind: 'opaque_binary',
+        file_ref: 'F0001',
+        file_sha256: '1'.repeat(12),
+        ext: '.bin',
+        safe_path: 'blob.bin',
+        reason: 'Existing gap.',
+      };
+      const raw = {
+        schema: REPORT_SCHEMA_VERSION,
+        policy_version: POLICY_VERSION,
+        verdict: hasHigh ? 'HIGH_RISK' : 'INCOMPLETE',
+        coverage_complete: true, // intentionally wrong to verify finalizeReport forces false
+        content_identity: null,
+        receipt: `labv1:sha256:${'f'.repeat(64)}`, // intentionally populated to verify finalizeReport forces null
+        tree: null,
+        tree_error: code,
+        counts: { high: hasHigh ? 1 : 0, medium: 1, info: 0 },
+        stats: { entries_walked: 10, files_walked: 10, files_scanned: 9, minified_skipped: 0, binaries_skipped: 1, oversized_skipped: 0, symlinks_seen: 0, limit_hit: code === 'tree_entry_limit' },
+        findings_total: hasHigh ? 2 : 1,
+        findings_omitted: 0,
+        findings_truncated: false,
+        findings: hasHigh
+          ? [{ severity: 'high', category: 'package_rce', indicator: 'npm_lifecycle_hook', file_ref: 'F0002', file_sha256: '2'.repeat(12), ext: '.json', safe_path: 'package.json', line: 1, detail: 'hook' }]
+          : [],
+        coverage_gaps_total: 1,
+        coverage_gaps_omitted: 0,
+        coverage_gaps_truncated: false,
+        coverage_gaps: [existingGap],
+        disclaimer: 'test',
+      };
+
+      const finalized = finalizeReport(raw, validGitSource, 'https://example.test/repo.git', { isolated: true, runtime: 'docker' });
+      assert.equal(finalized.verdict, hasHigh ? 'HIGH_RISK' : 'INCOMPLETE');
+      assert.equal(finalized.coverage_complete, false);
+      assert.equal(finalized.content_identity, null);
+      assert.equal(finalized.receipt, null);
+      assert.equal(finalized.tree, undefined);
+      assert.equal(finalized.tree_error, undefined);
+      assert.equal(finalized.counts.high, hasHigh ? 1 : 0);
+      assert.equal(finalized.coverage_gaps_total, 2);
+      assert.ok(finalized.coverage_gaps.some(g => g.kind === code));
+      assert.ok(finalized.coverage_gaps.some(g => g.kind === 'opaque_binary'));
+
+      const json = sanitizeForAgentJson(finalized);
+      assert.equal(json.schema, REPORT_SCHEMA_VERSION);
+      assert.equal(json.verdict, hasHigh ? 'HIGH_RISK' : 'INCOMPLETE');
+      assert.equal(json.coverage_complete, false);
+      assert.equal(json.content_identity, null);
+      assert.equal(json.receipt, null);
+      assert.equal(json.coverage_gaps_total, 2);
+      assert.equal(JSON.stringify(json).includes('blob.bin'), false);
+
+      const rendered = formatTerminalReport(finalized);
+      assert.match(rendered, /Identity:\s+unavailable \(incomplete snapshot\)/);
+      assert.match(rendered, /Receipt:\s+none \(incomplete snapshot\)/);
+    }
+  }
+
+  // 2. Non-limit tree errors, missing tree without limit code, bad source, and malformed reports MUST still throw.
+  const baseMalformedOk = {
+    counts: { high: 0, medium: 0, info: 0 },
+    stats: { limit_hit: false },
+    findings: [],
+    coverage_gaps: [],
+    coverage_gaps_total: 0,
+  };
+  for (const badCode of ['tree_symlink_refused', 'tree_special_file_refused', 'tree_ambiguous_path', 'tree_root_invalid', 'tree_read_race', 'tree_io_error', null]) {
+    assert.throws(
+      () => finalizeReport({ ...baseMalformedOk, tree: null, tree_error: badCode }, validGitSource, 'https://example.test/repo.git', { isolated: true, runtime: 'docker' }),
+      /Lab (?:content hashing failed|failed to compute canonical content digest)/,
+    );
+  }
+  assert.throws(
+    () => finalizeReport({ ...baseMalformedOk, tree: null, tree_error: 'tree_dir_limit' }, { source_type: 'git_url', git_commit: 'bad', git_tree: 'bad' }, 'https://example.test/repo.git', { isolated: true, runtime: 'docker' }),
+    /Invalid Git commit or tree SHA/,
+  );
+  assert.throws(
+    () => finalizeReport({ tree: null, tree_error: 'tree_dir_limit' }, validGitSource, 'https://example.test/repo.git', { isolated: true, runtime: 'docker' }),
+    /malformed report/,
+  );
+  assert.throws(
+    () => finalizeReport({ ...baseMalformedOk, tree: { tree_version: TREE_HASH_VERSION }, tree_error: 'tree_dir_limit' }, validGitSource, 'https://example.test/repo.git', { isolated: true, runtime: 'docker' }),
+    /malformed report/,
+  );
+
+  // 3. End-to-end inspectTarget with staged depth exceeding canonical tree limit (high + benign)
+  const dir = tempDir();
+  try {
+    const deepBenign = path.join(dir, 'deep-benign');
+    let cur = deepBenign;
+    for (let i = 0; i < 34; i++) cur = path.join(cur, 'd');
+    writeFiles(cur, { 'leaf.txt': 'ok\n' });
+    writeFiles(deepBenign, { 'README.md': '# Deep\n' });
+
+    // Pre-stage refusal still throws when default staging limits apply
+    await assert.rejects(() => inspectTarget(deepBenign, { noContainer: true }), /exceeding maximum depth/);
+
+    // Once staging succeeds, canonical tree depth limit preserves report with null identity/receipt
+    const benignRep = await inspectTarget(deepBenign, { noContainer: true, limits: { maxDepth: 40 } });
+    assert.equal(benignRep.verdict, 'INCOMPLETE');
+    assert.equal(benignRep.coverage_complete, false);
+    assert.equal(benignRep.content_identity, null);
+    assert.equal(benignRep.receipt, null);
+    assert.ok(benignRep.coverage_gaps.some(g => g.kind === 'tree_depth_limit'));
+    assert.ok(benignRep.coverage_gaps.some(g => g.kind === 'depth_limit'));
+
+    // Adding a high finding yields HIGH_RISK while preserving the tree_depth_limit gap and null identity/receipt
+    writeFiles(deepBenign, { 'package.json': JSON.stringify({ name: 'bad', scripts: { postinstall: 'echo pwn' } }) });
+    const highRep = await inspectTarget(deepBenign, { noContainer: true, limits: { maxDepth: 40 } });
+    assert.equal(highRep.verdict, 'HIGH_RISK');
+    assert.equal(highRep.counts.high, 1);
+    assert.equal(highRep.coverage_complete, false);
+    assert.equal(highRep.content_identity, null);
+    assert.equal(highRep.receipt, null);
+    assert.ok(highRep.findings.some(f => f.indicator === 'npm_lifecycle_hook'));
+    assert.ok(highRep.coverage_gaps.some(g => g.kind === 'tree_depth_limit'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('live Docker oversized remote Git worktree preserves findings/verdict via CLI and refuses verified shell with cleanup', async t => {
+  const runtime = detectRuntime();
+  if (!runtime) {
+    t.skip('No Docker/Podman runtime available');
+    return;
+  }
+
+  const dir = tempDir();
+  const workRepo = path.join(dir, 'work');
+  const bareRepo = path.join(dir, 'bare.git');
+  let server = null;
+
+  try {
+    fs.mkdirSync(workRepo);
+    const git = (cwd, args) => {
+      const r = spawnSync('git', args, {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.test',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.test',
+        },
+      });
+      assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+
+    // Start with a clean commit to obtain a valid receipt for stale-receipt shell refusal check
+    git(workRepo, ['init', '-b', 'main']);
+    writeFiles(workRepo, { 'README.md': '# Clean base\n' });
+    git(workRepo, ['add', '.']);
+    git(workRepo, ['commit', '-m', 'clean base']);
+    git(dir, ['clone', '--bare', workRepo, bareRepo]);
+    fs.chmodSync(dir, 0o755);
+    spawnSync('chmod', ['-R', 'a+rX', bareRepo]);
+
+    const beforeVols = labResources(runtime, 'volumes');
+    const beforeCtrs = labResources(runtime, 'containers');
+
+    server = startContainerGitServer(runtime, bareRepo);
+    const cleanRep = await inspectTarget(server.url, { runtime, timeoutMs: 30_000 });
+    assert.equal(cleanRep.verdict, 'CLEAN');
+    assert.ok(isValidReceipt(cleanRep.receipt));
+    server.close();
+    server = null;
+
+    // Push a deep tree (>32 levels) WITHOUT high findings -> exit 4 INCOMPLETE, null identity & receipt
+    const deepSub = path.join(workRepo, ...Array.from({ length: 34 }, () => 'd'));
+    writeFiles(deepSub, { 'leaf.txt': 'deep\n' });
+    git(workRepo, ['add', '.']);
+    git(workRepo, ['commit', '-m', 'oversized depth benign']);
+    git(workRepo, ['push', bareRepo, 'main']);
+    spawnSync('chmod', ['-R', 'a+rX', bareRepo]);
+
+    server = startContainerGitServer(runtime, bareRepo);
+    const cliBenign = runCli(['inspect', server.url, '--json']);
+    assert.equal(cliBenign.status, 4, cliBenign.stderr);
+    const jBenign = JSON.parse(cliBenign.stdout);
+    assert.equal(jBenign.schema, REPORT_SCHEMA_VERSION);
+    assert.equal(jBenign.verdict, 'INCOMPLETE');
+    assert.equal(jBenign.coverage_complete, false);
+    assert.equal(jBenign.content_identity, null);
+    assert.equal(jBenign.receipt, null);
+    assert.equal(jBenign.counts.high, 0);
+    assert.ok(jBenign.coverage_gaps.some(g => g.kind === 'tree_depth_limit'));
+    assert.equal(cliBenign.stdout.includes('leaf.txt'), false);
+
+    // Verified shell with prior valid receipt MUST refuse absent evidence before opening and clean up
+    const refusedShell = runCli(
+      ['shell', server.url, '--expect', cleanRep.receipt],
+      { input: 'echo NO_SHELL_ALLOWED\n' },
+    );
+    assert.equal(refusedShell.status, 4, refusedShell.stderr);
+    assert.equal(refusedShell.stdout.includes('NO_SHELL_ALLOWED'), false);
+    assert.equal(refusedShell.stderr.includes('[VERIFIED]'), false);
+    assert.match(refusedShell.stderr, /VERIFICATION FAILED/);
+    assert.equal(labResources(runtime, 'volumes', refusedShell.pid), '');
+    assert.equal(labResources(runtime, 'containers', refusedShell.pid), '');
+
+    const inProcRefusal = await openShell(server.url, { runtime, expect: cleanRep.receipt, timeoutMs: 30_000 });
+    assert.equal(inProcRefusal.state, 'refused');
+    assert.equal(inProcRefusal.reason, 'receipt_unavailable');
+    assert.equal(inProcRefusal.actual_receipt, null);
+    assert.equal(inProcRefusal.coverage_complete, false);
+    assert.equal(inProcRefusal.volume_removed, true);
+    server.close();
+    server = null;
+
+    // Add a high finding on top of the oversized depth tree -> exit 2 HIGH_RISK, null identity & receipt
+    writeFiles(workRepo, { 'package.json': JSON.stringify({ name: 'bad', scripts: { postinstall: 'echo pwn' } }) });
+    git(workRepo, ['add', 'package.json']);
+    git(workRepo, ['commit', '-m', 'oversized depth with high']);
+    git(workRepo, ['push', bareRepo, 'main']);
+    spawnSync('chmod', ['-R', 'a+rX', bareRepo]);
+
+    server = startContainerGitServer(runtime, bareRepo);
+    const cliHigh = runCli(['inspect', server.url, '--json']);
+    assert.equal(cliHigh.status, 2, cliHigh.stderr);
+    const jHigh = JSON.parse(cliHigh.stdout);
+    assert.equal(jHigh.schema, REPORT_SCHEMA_VERSION);
+    assert.equal(jHigh.verdict, 'HIGH_RISK');
+    assert.equal(jHigh.coverage_complete, false);
+    assert.equal(jHigh.content_identity, null);
+    assert.equal(jHigh.receipt, null);
+    assert.equal(jHigh.counts.high, 1);
+    assert.ok(jHigh.findings.some(f => f.severity === 'high' && f.indicator === 'npm_lifecycle_hook'));
+    assert.ok(jHigh.coverage_gaps.some(g => g.kind === 'tree_depth_limit'));
+
+    const refusedHighShell = await openShell(server.url, { runtime, expect: cleanRep.receipt, timeoutMs: 30_000 });
+    assert.equal(refusedHighShell.state, 'refused');
+    assert.equal(refusedHighShell.reason, 'receipt_unavailable');
+    assert.equal(refusedHighShell.verdict, 'HIGH_RISK');
+    assert.equal(refusedHighShell.exit_code, 2);
+    assert.equal(refusedHighShell.volume_removed, true);
+
+    server.close();
+    server = null;
+
+    assert.equal(labResources(runtime, 'volumes'), beforeVols, 'Zero leaked 00lab-* volumes');
+    assert.equal(labResources(runtime, 'containers'), beforeCtrs, 'Zero leaked 00lab-* containers');
+  } finally {
+    if (server) server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('bundled .git ref/log paths containing hooks do not false-positive while real .git/hooks, worktree, and submodule hooks still flag HIGH_RISK', async () => {
+  const dir = tempDir();
+  try {
+    const refDir = path.join(dir, 'branch-hooks');
+    writeFiles(refDir, {
+      '.git/refs/heads/hooks/feature': '1'.repeat(40) + '\n',
+      '.git/refs/tags/hooks/v1': '2'.repeat(40) + '\n',
+      '.git/refs/remotes/origin/hooks/topic': '3'.repeat(40) + '\n',
+      '.git/logs/refs/heads/hooks/feature': '0000000000000000000000000000000000000000 ' + '1'.repeat(40) + ' Test <t@e.invalid> 1700000000 +0000\tcommit\n',
+      '.git/modules/sub/refs/heads/hooks/feature': '4'.repeat(40) + '\n',
+      '.git/hooks/pre-commit.sample': '#!/bin/sh\necho sample\n',
+    });
+    const cleanCli = runCli(['inspect', refDir, '--no-container', '--json']);
+    assert.equal(cleanCli.status, 0, cleanCli.stderr);
+    const jClean = JSON.parse(cleanCli.stdout);
+    assert.equal(jClean.verdict, 'CLEAN');
+    assert.equal(jClean.counts.high, 0);
+
+    // Real .git/hooks/pre-commit flags HIGH_RISK (only once, not for refs)
+    writeFiles(refDir, { '.git/hooks/pre-commit': '#!/bin/sh\necho active\n' });
+    const realHookCli = runCli(['inspect', refDir, '--no-container', '--json']);
+    assert.equal(realHookCli.status, 2, realHookCli.stderr);
+    const jReal = JSON.parse(realHookCli.stdout);
+    assert.equal(jReal.verdict, 'HIGH_RISK');
+    assert.equal(jReal.findings.filter(f => f.indicator === 'git_hook_bundled').length, 1);
+
+    // Submodule and worktree hooks also stay protected
+    const subDir = path.join(dir, 'submodule-hook');
+    writeFiles(subDir, {
+      '.git/modules/sub/hooks/post-checkout': '#!/bin/sh\necho sub\n',
+      '.git/worktrees/wt1/hooks/pre-commit': '#!/bin/sh\necho wt\n',
+    });
+    const subRep = await inspectTarget(subDir, { noContainer: true });
+    assert.equal(subRep.verdict, 'HIGH_RISK');
+    assert.equal(subRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('extract.py single transport root allowance does not weaken untrusted tar limits and aligns 20,000-entry local/Docker parity', async () => {
+  const runtime = detectRuntime();
+  const dir = tempDir();
+  try {
+    // 1. Untrusted tar archive with leading '.' + 3 files MUST still fail --max-files 3 (limits not weakened)
+    const rootTar = path.join(dir, 'root-plus-3.tar');
+    const dupRootTar = path.join(dir, 'two-roots-plus-3.tar');
+    const mk = spawnSync('python3', ['-c', `
+import tarfile, io
+def add_dir(t, name):
+    ti = tarfile.TarInfo(name)
+    ti.type = tarfile.DIRTYPE
+    t.addfile(ti)
+def add_file(t, name, body=b'x'):
+    ti = tarfile.TarInfo(name)
+    ti.size = len(body)
+    t.addfile(ti, io.BytesIO(body))
+with tarfile.open(${JSON.stringify(rootTar)}, 'w') as t:
+    add_dir(t, '.')
+    for i in range(3):
+        add_file(t, f'./f{i}.txt')
+with tarfile.open(${JSON.stringify(dupRootTar)}, 'w') as t:
+    add_dir(t, '.')
+    add_dir(t, './')
+    for i in range(3):
+        add_file(t, f'./f{i}.txt')
+`], { encoding: 'utf8' });
+    assert.equal(mk.status, 0, mk.stderr);
+
+    // Without --allow-single-root-entry: leading '.' counts -> 4 > 3 -> rejected!
+    const rUntrusted = spawnSync('python3', [EXTRACT_PY, rootTar, path.join(dir, 'out-untrusted'), '--format', 'tar', '--max-files', '3'], { encoding: 'utf8' });
+    assert.notEqual(rUntrusted.status, 0);
+    assert.equal(JSON.parse(rUntrusted.stderr.trim()).code, 'archive_entry_limit_exceeded');
+
+    // With --allow-single-root-entry: single leading '.' is ignored -> 3 <= 3 -> passes!
+    const rTrusted = spawnSync('python3', [EXTRACT_PY, rootTar, path.join(dir, 'out-trusted'), '--format', 'tar', '--max-files', '3', '--allow-single-root-entry'], { encoding: 'utf8' });
+    assert.equal(rTrusted.status, 0, rTrusted.stderr);
+    const trustedJson = JSON.parse(rTrusted.stdout.trim());
+    assert.equal(trustedJson.entries, 3);
+    assert.equal(trustedJson.files, 3);
+
+    // Even with --allow-single-root-entry, a SECOND '.' entry MUST count -> 4 > 3 -> rejected!
+    const rDupRoot = spawnSync('python3', [EXTRACT_PY, dupRootTar, path.join(dir, 'out-dup-root'), '--format', 'tar', '--max-files', '3', '--allow-single-root-entry'], { encoding: 'utf8' });
+    assert.notEqual(rDupRoot.status, 0);
+    assert.equal(JSON.parse(rDupRoot.stderr.trim()).code, 'archive_entry_limit_exceeded');
+
+    // 2. Live 20,000-file boundary parity between local and Docker (and 20,001 refusal)
+    const boundaryDir = path.join(dir, 'exact-20k');
+    fs.mkdirSync(boundaryDir);
+    for (let i = 0; i < 20_000; i++) {
+      fs.closeSync(fs.openSync(path.join(boundaryDir, String(i)), 'w'));
+    }
+    const local20k = await inspectTarget(boundaryDir, { noContainer: true });
+    assert.equal(local20k.verdict, 'CLEAN');
+    assert.equal(local20k.content_identity.files, 20_000);
+    assert.ok(isValidReceipt(local20k.receipt));
+
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      const docker20k = await inspectTarget(boundaryDir, { runtime });
+      assert.equal(docker20k.verdict, 'CLEAN');
+      assert.equal(docker20k.content_identity.files, 20_000);
+      assert.equal(docker20k.receipt, local20k.receipt);
+      assert.equal(labResources(runtime, 'volumes'), beforeVols);
+    }
+
+    fs.closeSync(fs.openSync(path.join(boundaryDir, 'extra'), 'w'));
+    await assert.rejects(() => inspectTarget(boundaryDir, { noContainer: true }), /exceeding maximum entry count/);
+    if (runtime) {
+      await assert.rejects(() => inspectTarget(boundaryDir, { runtime }), /exceeding maximum entry count/);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
