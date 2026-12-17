@@ -1437,3 +1437,189 @@ with tarfile.open(${JSON.stringify(dupRootTar)}, 'w') as t:
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('bundled .git/**/hooks flags reserved module names, custom git dirs, refs-like modules, no-HEAD git dirs, executables, and refuses Docker verified handoff while keeping legitimate refs/logs CLEAN', async () => {
+  const runtime = detectRuntime();
+  const dir = tempDir();
+  const validOid = 'b'.repeat(40) + '\n';
+  const validReflog = '0000000000000000000000000000000000000000 ' + '1'.repeat(40) + ' Test <t@e.invalid> 1700000000 +0000\tcommit\n';
+  const inertHookData = 'static data only\n';
+
+  function createPlausibleNoHeadGitDir(baseDir, relGitDir, hookName, content, mode) {
+    const absGitDir = path.join(baseDir, '.git', relGitDir);
+    fs.mkdirSync(path.join(absGitDir, 'objects'), { recursive: true });
+    fs.mkdirSync(path.join(absGitDir, 'refs'), { recursive: true });
+    fs.mkdirSync(path.join(absGitDir, 'hooks'), { recursive: true });
+    const hookFile = path.join(absGitDir, 'hooks', hookName);
+    fs.writeFileSync(hookFile, content);
+    fs.chmodSync(hookFile, mode);
+  }
+
+  try {
+    // 1. Legitimate non-executable branch/tag/remote refs & reflogs (including remote HEAD sibling and .sample files) stay CLEAN
+    const cleanRefsDir = path.join(dir, 'legit-refs');
+    writeFiles(cleanRefsDir, {
+      '.git/refs/heads/hooks/feature': validOid,
+      '.git/refs/heads/team/hooks/feature': validOid,
+      '.git/refs/tags/hooks/v1': validOid,
+      '.git/refs/remotes/origin/HEAD': 'ref: refs/remotes/origin/main\n',
+      '.git/refs/remotes/origin/hooks/topic': validOid,
+      '.git/logs/refs/heads/hooks/feature': validReflog,
+      '.git/logs/refs/remotes/origin/hooks/topic': validReflog,
+      '.git/modules/sub/refs/heads/hooks/feature': validOid,
+      '.git/modules/sub/logs/refs/heads/hooks/feature': validReflog,
+      '.git/worktrees/wt1/logs/refs/heads/hooks/feature': validReflog,
+      '.git/hooks/pre-commit.sample': inertHookData,
+      '.git/modules/info/hooks/pre-commit.sample': inertHookData,
+    });
+    const cleanLocal = await inspectTarget(cleanRefsDir, { noContainer: true });
+    assert.equal(cleanLocal.verdict, 'CLEAN');
+    assert.equal(cleanLocal.counts.high, 0);
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      const cleanDocker = await inspectTarget(cleanRefsDir, { runtime });
+      assert.equal(cleanDocker.verdict, 'CLEAN');
+      assert.equal(cleanDocker.isolated, true);
+      assert.equal(cleanDocker.receipt, cleanLocal.receipt);
+      assert.equal(labResources(runtime, 'volumes'), beforeVols);
+    }
+
+    // 2. Reserved module names (info, libs/info, objects, refs, branches, logs, rr-cache) flag HIGH_RISK even when 0o644
+    const reservedModulesDir = path.join(dir, 'reserved-modules');
+    const reservedSubmodules = [
+      'modules/info',
+      'modules/libs/info',
+      'modules/objects',
+      'modules/refs',
+      'modules/branches',
+      'modules/logs',
+      'modules/rr-cache',
+    ];
+    for (const sub of reservedSubmodules) {
+      createPlausibleNoHeadGitDir(reservedModulesDir, sub, 'pre-commit', inertHookData, 0o644);
+    }
+    const reservedRep = await inspectTarget(reservedModulesDir, { noContainer: true });
+    assert.equal(reservedRep.verdict, 'HIGH_RISK');
+    assert.equal(
+      reservedRep.findings.filter(f => f.indicator === 'git_hook_bundled').length,
+      reservedSubmodules.length,
+    );
+
+    // 3. Custom Git directories under .git/**/hooks (including ref-like suffixes outside modules/worktrees) flag HIGH_RISK
+    const customGitDir = path.join(dir, 'custom-git-dirs');
+    createPlausibleNoHeadGitDir(customGitDir, 'unfamiliar', 'pre-commit', inertHookData, 0o644);
+    createPlausibleNoHeadGitDir(customGitDir, 'custom/tree', 'pre-commit', inertHookData, 0o755);
+    writeFiles(customGitDir, {
+      '.git/custom/refs/heads/hooks/feature': validOid,
+    });
+    const customRep = await inspectTarget(customGitDir, { noContainer: true });
+    assert.equal(customRep.verdict, 'HIGH_RISK');
+    assert.equal(customRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 3);
+
+    // 4. Refs-like module paths and no-HEAD structurally plausible Git dirs (objects + refs siblings, NO HEAD) flag HIGH_RISK
+    //    even when the hook file is non-executable (0o644) and mimics valid ref/reflog bytes
+    const refLikeModulesDir = path.join(dir, 'ref-like-modules');
+    createPlausibleNoHeadGitDir(refLikeModulesDir, 'modules/unit/refs/heads', 'pre-commit', validOid, 0o644);
+    createPlausibleNoHeadGitDir(refLikeModulesDir, 'modules/refs/heads', 'pre-commit', validOid, 0o644);
+    createPlausibleNoHeadGitDir(refLikeModulesDir, 'modules/unit/logs/refs/heads', 'pre-commit', validReflog, 0o644);
+    const refLikeRep = await inspectTarget(refLikeModulesDir, { noContainer: true });
+    assert.equal(refLikeRep.verdict, 'HIGH_RISK');
+    assert.equal(refLikeRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 3);
+
+    // 5. Never exempt an executable file as a ref or reflog (even with valid OID/reflog bytes and no Git dir siblings)
+    const execRefDir = path.join(dir, 'exec-ref');
+    writeFiles(execRefDir, {
+      '.git/refs/heads/hooks/feature': validOid,
+      '.git/logs/refs/heads/hooks/feature': validReflog,
+      '.git/modules/sub/refs/heads/hooks/feature': validOid,
+    });
+    fs.chmodSync(path.join(execRefDir, '.git/refs/heads/hooks/feature'), 0o755);
+    fs.chmodSync(path.join(execRefDir, '.git/logs/refs/heads/hooks/feature'), 0o655);
+    fs.chmodSync(path.join(execRefDir, '.git/modules/sub/refs/heads/hooks/feature'), 0o645);
+    const execRefRep = await inspectTarget(execRefDir, { noContainer: true });
+    assert.equal(execRefRep.verdict, 'HIGH_RISK');
+    assert.equal(execRefRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 3);
+
+    // 6. Avoid trusting path names alone: non-ref inert bytes at a ref path still flag HIGH_RISK
+    const badContentRefDir = path.join(dir, 'bad-content-ref');
+    writeFiles(badContentRefDir, {
+      '.git/refs/heads/hooks/pre-commit': inertHookData,
+      '.git/logs/refs/heads/hooks/pre-commit': inertHookData,
+    });
+    const badContentRep = await inspectTarget(badContentRefDir, { noContainer: true });
+    assert.equal(badContentRep.verdict, 'HIGH_RISK');
+    assert.equal(badContentRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 2);
+
+    // 7. Symlink sibling markers fail closed without following links
+    const symlinkMarkerDir = path.join(dir, 'symlink-marker');
+    writeFiles(symlinkMarkerDir, {
+      '.git/refs/heads/hooks/feature': validOid,
+      'outside.txt': 'inert\n',
+    });
+    fs.symlinkSync('../../../outside.txt', path.join(symlinkMarkerDir, '.git/refs/heads/objects'));
+    const symlinkScan = scanDirectory(symlinkMarkerDir);
+    assert.equal(symlinkScan.verdict, 'HIGH_RISK');
+    assert.equal(symlinkScan.coverage_complete, false);
+    assert.equal(symlinkScan.findings.filter(f => f.indicator === 'git_hook_bundled').length, 1);
+    assert.ok(symlinkScan.coverage_gaps.some(g => g.kind === 'symlink_uninspected'));
+
+    // 8. Live Docker inspect and verified handoff refusal on previously misclassified inert fixture (never executes hooks)
+    if (runtime) {
+      const beforeVols = labResources(runtime, 'volumes');
+      const beforeCtrs = labResources(runtime, 'containers');
+
+      const dockerFixture = path.join(dir, 'docker-misclassified');
+      createPlausibleNoHeadGitDir(dockerFixture, 'modules/info', 'pre-commit', inertHookData, 0o755);
+      createPlausibleNoHeadGitDir(dockerFixture, 'modules/libs/info', 'pre-commit', inertHookData, 0o755);
+      createPlausibleNoHeadGitDir(dockerFixture, 'unfamiliar', 'pre-commit', inertHookData, 0o755);
+      createPlausibleNoHeadGitDir(dockerFixture, 'modules/unit/refs/heads', 'pre-commit', validOid, 0o644);
+
+      const dockerRep = await inspectTarget(dockerFixture, { runtime });
+      assert.equal(dockerRep.isolated, true);
+      assert.equal(dockerRep.verdict, 'HIGH_RISK');
+      assert.equal(dockerRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 4);
+      assert.ok(isValidReceipt(dockerRep.receipt));
+
+      // Verified handoff MUST refuse with HIGH_RISK (exit 2), never run shell, and clean up ephemeral volume
+      const refusedShell = await openShell(dockerFixture, { runtime, expect: dockerRep.receipt });
+      assert.equal(refusedShell.state, 'refused');
+      assert.equal(refusedShell.verdict, 'HIGH_RISK');
+      assert.equal(refusedShell.exit_code, 2);
+      assert.equal(refusedShell.volume_removed, true);
+
+      const refusedCli = runCli(
+        ['shell', dockerFixture, '--expect', dockerRep.receipt],
+        { input: 'echo SHOULD_NEVER_RUN\n' },
+      );
+      assert.equal(refusedCli.status, 2);
+      assert.equal(refusedCli.stdout.includes('SHOULD_NEVER_RUN'), false);
+      assert.equal(refusedCli.stderr.includes('[VERIFIED]'), false);
+      assert.equal(labResources(runtime, 'volumes', refusedCli.pid), '');
+      assert.equal(labResources(runtime, 'containers', refusedCli.pid), '');
+
+      // Archive containing the misclassified inert hook also flags HIGH_RISK in Docker and refuses verified handoff
+      const tarFixture = path.join(dir, 'docker-misclassified.tar');
+      const mkTar = spawnSync('python3', ['-c', `
+import tarfile
+with tarfile.open(${JSON.stringify(tarFixture)}, 'w') as t:
+    t.add(${JSON.stringify(path.join(dockerFixture, '.git'))}, arcname='.git')
+`], { encoding: 'utf8' });
+      assert.equal(mkTar.status, 0, mkTar.stderr);
+
+      const tarDockerRep = await inspectTarget(tarFixture, { runtime });
+      assert.equal(tarDockerRep.isolated, true);
+      assert.equal(tarDockerRep.verdict, 'HIGH_RISK');
+      assert.equal(tarDockerRep.findings.filter(f => f.indicator === 'git_hook_bundled').length, 4);
+      const tarRefused = await openShell(tarFixture, { runtime, expect: tarDockerRep.receipt });
+      assert.equal(tarRefused.state, 'refused');
+      assert.equal(tarRefused.verdict, 'HIGH_RISK');
+      assert.equal(tarRefused.exit_code, 2);
+      assert.equal(tarRefused.volume_removed, true);
+
+      assert.equal(labResources(runtime, 'volumes'), beforeVols, 'Zero leaked 00lab-* volumes');
+      assert.equal(labResources(runtime, 'containers'), beforeCtrs, 'Zero leaked 00lab-* containers');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
