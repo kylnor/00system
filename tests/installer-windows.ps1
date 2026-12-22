@@ -42,6 +42,19 @@ if ("$out" -match 'Downloading' -or $out -notcontains 'window still open') { thr
 if ($out -notcontains "Next, run: $expected setup") { throw 'no next step' }
 if ((Read-UserPath) -ne $saved) { throw 'PATH changed twice' }
 
+Write-Host '== a plain-text or missing user PATH'
+foreach ($start in 'C:\keep-me', $null) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+  $key.DeleteValue('Path', $false)
+  if ($start) { $key.SetValue('Path', $start, 'String') }
+  $out = powershell -NoProfile -ExecutionPolicy Bypass -Command $agent
+  if ($LASTEXITCODE -ne 0) { throw "install failed: $out" }
+  $want = (@($start, (Split-Path $expected)) | Where-Object { $_ }) -join ';'
+  $kind = if ($start) { 'String' } else { 'ExpandString' }
+  if ((Read-UserPath) -ne $want -or "$($key.GetValueKind('Path'))" -ne $kind) { throw "bad PATH: $(Read-UserPath)" }
+  $key.Close()
+}
+
 Write-Host '== a failed install says so'
 $env:ZEROSYSTEM_PACKAGE = Join-Path $repo 'missing.tgz'
 $out = powershell -NoProfile -ExecutionPolicy Bypass -Command $agent

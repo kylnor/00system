@@ -10,6 +10,18 @@ set -euo pipefail
 export SHELL=/bin/bash ZEROSYSTEM_PACKAGE=/tmp/00system.tgz
 ! command -v node
 mkdir -p ~/.claude ~/.codex
+# A script cut short, or a Node.js download that is not the published one, installs nothing.
+head -c "$(($(wc -c < /src/install.sh) - 20))" /src/install.sh | sh -s -- --no-setup 2>/dev/null || true
+[ ! -e ~/.local ]
+mkdir ~/bad
+cat > ~/bad/curl <<'C'
+#!/bin/sh
+case "$*" in *.tar.gz*) for out; do :; done; echo tampered > "$out" ;; *) exec /usr/bin/curl "$@" ;; esac
+C
+chmod +x ~/bad/curl
+if PATH="$HOME/bad:$PATH" sh /src/install.sh --no-setup 2> /tmp/bad; then exit 1; fi
+grep -q 'did not match its published checksum' /tmp/bad
+[ ! -e ~/.local ]
 sh < /src/install.sh -s -- --no-setup | tee /tmp/out
 app=$(sed -n 's/^Command: //p' /tmp/out)
 [ "$app" = "$HOME/.local/bin/00system" ]

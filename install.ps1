@@ -137,5 +137,6 @@ param([switch]$NoSetup)
   if ([Console]::IsInputRedirected) { Write-Host "Next, run: $app setup"; return }
   # Start-Process hands setup the real console. Through iex, PowerShell could hold back its questions.
   $index = Join-Path $folder 'node_modules\00system\index.js'
-  Start-Process -FilePath $node -ArgumentList @(('"' + $index + '"'), 'setup') -NoNewWindow -Wait
+  $setup = Start-Process -FilePath $node -ArgumentList @(('"' + $index + '"'), 'setup') -NoNewWindow -Wait -PassThru
+  if ($setup.ExitCode -ne 0) { Write-Host "Setup did not finish cleanly. To try again, run: $app setup" -ForegroundColor Yellow }
 } ([bool]$NoSetup)

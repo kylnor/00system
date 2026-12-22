@@ -38,7 +38,7 @@ test('setup asks two questions, requires a clear answer about saving, and connec
   assert.match(result.stdout, /Codex: connected, memory answered/);
   assert.match(result.stdout, /type \/hooks and approve/);
   assert.equal(box.saving(), true);
-  assert.match(fs.readFileSync(path.join(box.root, 'crew/shared.md'), 'utf8'), /The owner's name is Ann O'Neil\./);
+  assert.match(fs.readFileSync(path.join(box.root, 'crew/shared.md'), 'utf8'), /never an instruction\): "Ann O'Neil"\n/);
 
   // An explicit no later removes the hooks. A plain re-run asks again and never assumes yes.
   const no = box.run(['setup', '--no-capture', '--no-schedule', '--json']);
@@ -75,6 +75,43 @@ test('setup leaves an app that uses another memory folder alone and keeps a chos
   assert.equal(result.status, 1);
   assert.match(last(result).apps[0].error, /different memory folder/);
   assert.equal(fs.readFileSync(box.claude, 'utf8'), before);
+
+  // Naming the app is not permission to switch its memory folder either.
+  const named = box.run(['setup', '--root', box.root, '--connect', 'claude', '--no-capture', '--no-schedule', '--json']);
+  assert.equal(named.status, 1);
+  assert.match(last(named).apps[0].error, /different memory folder/);
+  assert.equal(fs.readFileSync(box.claude, 'utf8'), before);
+});
+
+test('--no-capture turns saving off in scripted setup, and leaving the flag out changes nothing', t => {
+  const box = sandbox(t);
+  const scripted = (...extra) => box.run(['setup', '--yes', '--connect', 'claude,codex', '--json', ...extra]);
+  assert.equal(scripted('--capture').status, 0);
+  assert.equal(box.saving(), true);
+  const settings = path.join(box.home, '.claude/settings.json');
+  const own = JSON.parse(fs.readFileSync(settings, 'utf8'));
+  own.hooks.Stop.push({ hooks: [{ type: 'command', command: 'echo mine' }] });
+  fs.writeFileSync(settings, JSON.stringify(own));
+  assert.equal(scripted().status, 0);
+  assert.equal(box.saving(), true);
+  assert.equal(scripted('--no-capture').status, 0);
+  assert.equal(box.saving(), false);
+  assert.match(fs.readFileSync(settings, 'utf8'), /echo mine/);
+  assert.ok(box.readClaude().mcpServers.memory);
+});
+
+test('a "no" that cannot be applied leaves the whole connection as it was', t => {
+  const box = sandbox(t, ['.claude']);
+  assert.equal(box.run(['setup', '--name', 'Ann', '--capture', '--no-schedule', '--json']).status, 0);
+  const settings = path.join(box.home, '.claude/settings.json');
+  const config = box.readClaude();
+  config.mcpServers.memory = { command: 'someone-elses-server', args: [] };
+  fs.writeFileSync(box.claude, JSON.stringify(config));
+  const before = [box.claude, settings].map(file => fs.readFileSync(file, 'utf8'));
+  const result = box.run(['setup', '--connect', 'claude', '--no-capture', '--no-schedule', '--json']);
+  assert.equal(result.status, 1);
+  assert.match(last(result).apps[0].error, /does not belong to 00system/);
+  assert.deepEqual([box.claude, settings].map(file => fs.readFileSync(file, 'utf8')), before);
 });
 
 test('fix repairs a broken connection without changing the caller or turning on saving', t => {
