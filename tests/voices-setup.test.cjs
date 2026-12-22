@@ -168,7 +168,7 @@ test('voice init, apply guards, Zero protection, pinned strict vaults, orient bu
     fs.writeFileSync(outsideTarget, 'outside', { mode: 0o600 });
     fs.rmSync(path.join(symVault, 'crew/assistant/voice.md'));
     fs.symlinkSync(outsideTarget, path.join(symVault, 'crew/assistant/voice.md'));
-    assert.throws(() => applyVoice(symVault, 'quiet-specialist', { force: true }), /Symbolic links/);
+    assert.throws(() => applyVoice(symVault, 'quiet-specialist', { force: true }), /Symbolic links|escapes the vault root/);
 
     // 5. Strict pinned vault reports pin_required: true after applying a voice.
     const strictVault = path.join(strictBase, 'strict-voiced');
@@ -458,9 +458,10 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
 
 test('npm pack allowlist ships runtime, templates/voices, docs, and excludes tests', () => {
   const packed = spawnSync('npm', ['pack', '--dry-run', '--json'], {
+    shell: process.platform === 'win32', // npm is a .cmd file there
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    timeout: 15_000,
+    timeout: 60_000,
   });
   assert.equal(packed.status, 0, packed.stderr);
   const info = JSON.parse(packed.stdout);

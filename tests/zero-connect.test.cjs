@@ -213,7 +213,19 @@ test('connectSsh fails closed when SSH MCP probe fails', () => {
   }
 });
 
-test('connectSsh (prompt mode) safely shell-quotes special characters in HOME and executes cleanly', () => {
+test('connectSsh (prompt mode) is refused on native Windows', {
+  skip: process.platform !== 'win32' && 'Windows only',
+}, () => {
+  assert.throws(() => connectSsh('alice@vaultbox', {
+    remoteRoot: '/home/alice/00system-vault',
+    mode: 'prompt',
+    spawnImpl: () => assert.fail('must refuse before contacting the host'),
+  }), /does not run on native Windows/);
+});
+
+test('connectSsh (prompt mode) safely shell-quotes special characters in HOME and executes cleanly', {
+  skip: process.platform === 'win32' && 'prompt mode writes a bash or zsh startup file',
+}, () => {
   const base = tmpDir('00sys-ssh-prompt-');
   const home = path.join(base, "my 'home' $UNEXPANDED dir");
   fs.mkdirSync(home, { recursive: true });

@@ -2,7 +2,7 @@
 
 A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.
 
-The CLI targets Linux and macOS. The Memory vault engine also supports Windows. Capture hooks use POSIX shell syntax. Use Node.js 22.16.0 or later in the 22.x line, or Node.js 24 or newer, with SQLite FTS5 enabled. Official Node 23 builds lack FTS5. Setup checks support before creating a vault. No LLM API keys are required.
+The CLI runs on Linux, macOS, and Windows 10 or 11. On Windows, Memory, capture, Zero and daily rounds run natively. The quarantine lab, the remote gateway and `zero connect ssh --mode prompt` need Linux or macOS (WSL 2 works too). Use Node.js 22.16.0 or later in the 22.x line, or Node.js 24 or newer, with SQLite FTS5 enabled. Official Node 23 builds lack FTS5. Setup checks support before creating a vault. No LLM API keys are required.
 
 ## Quick start
 
@@ -15,6 +15,22 @@ npm install -g 00system   # installs the published version
 Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, and daily drift checks. Setup skips connections, transcript capture, and backups unless you choose them.
 
 Backups copy the vault as readable files, including any captured conversations. Choosing a cloud folder shares that copy with your sync provider.
+
+### Install on Windows
+
+1. Install the LTS version of [Node.js](https://nodejs.org) with the default options.
+2. Open **Command Prompt** from the Start menu. PowerShell blocks npm's scripts by default. If you prefer PowerShell, type `npm.cmd` and `00system.cmd` instead of `npm` and `00system`.
+3. Run these two commands and answer the questions:
+
+```bat
+npm install -g 00system
+00system
+```
+
+4. Restart Claude Code, Codex or T3 Code so it loads the Memory server.
+5. If you turned on capture for Codex, type `/hooks` in Codex (or open Settings > Hooks in its desktop app) and approve the 00system hooks. Codex skips them until you do.
+
+Keep the vault out of OneDrive. Windows often syncs Desktop and Documents there, and the default location, `00system-vault` in your user folder, avoids both. Daily rounds use Task Scheduler, run only while you are signed in, and may flash a console window for a moment.
 
 For non-interactive / scripted setup:
 
@@ -100,7 +116,7 @@ On Linux, use `00system gateway run-sandboxed --live` to expose `orient`, `recal
 00system zero --text
 00system zero orient
 
-# Install the daily OS timer for zero-token rounds (systemd / launchd)
+# Install the daily OS timer for zero-token rounds (systemd / launchd / Task Scheduler)
 00system zero schedule on --time 08:00
 ```
 

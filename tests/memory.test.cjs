@@ -461,7 +461,8 @@ test('backup and restore round-trip verifies checksums and rebuilds FTS5 index; 
     fs.chmodSync(sharedPath, 0o664);
     const h = checkVault(vaultRoot, false);
     assert.equal(h.state, 'ready');
-    assert.ok(h.warnings.some(w => w.path === 'crew/shared.md'));
+    // Windows has no POSIX modes, so there is nothing to warn about there.
+    if (process.platform !== 'win32') assert.ok(h.warnings.some(w => w.path === 'crew/shared.md'));
     fs.chmodSync(sharedPath, 0o600);
 
     const bk = backupVault(vaultRoot, backupDir);
@@ -1318,7 +1319,9 @@ test('reconciliation preserves moved historical records, detects fast in-place e
   }
 });
 
-test('strict mode undated recall_log ignores loosely permissioned shards and fails closed on unreadable ones', () => {
+test('strict mode undated recall_log ignores loosely permissioned shards and fails closed on unreadable ones', {
+  skip: process.platform === 'win32' && 'needs POSIX file modes',
+}, () => {
   const strictTmpRoot = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
   const base = fs.mkdtempSync(path.join(strictTmpRoot, '00system-strict-shards-'));
   fs.chmodSync(base, 0o700);

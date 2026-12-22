@@ -1,6 +1,6 @@
 'use strict';
 
-const { test } = require('node:test');
+const { test: nodeTest } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -9,6 +9,11 @@ const http = require('node:http');
 const net = require('node:net');
 const { createHash, generateKeyPairSync, sign } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
+
+// The gateway does not run on native Windows; tests/windows.test.cjs covers the refusal.
+const test = process.platform === 'win32'
+  ? (name, ...rest) => nodeTest(name, { skip: 'not supported on native Windows' }, rest.at(-1))
+  : nodeTest;
 
 process.umask(0o077);
 
