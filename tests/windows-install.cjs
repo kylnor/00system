@@ -132,6 +132,15 @@ try {
     .split(/\r?\n/).filter(l => /Last R|Status/.test(l)).join('\n'));
   assert.notEqual(fs.statSync(baseline).mtimeMs, before, 'the scheduled task updated the rounds baseline');
 
+  step('a second vault leaves the first daily task alone');
+  const second = path.join(home, "Zo\u00eb's vault");
+  json('init', '--root', second, '--synth', 'assistant', '--owner', 'ann', '--no-save-config');
+  const other = json('zero', 'schedule', 'status', '--root', second);
+  assert.deepEqual([other.state, other.configured_root], ['unscheduled', root]);
+  assert.notEqual(cli('zero', 'schedule', 'on', '--root', second).status, 0);
+  json('zero', 'schedule', 'off', '--root', second);
+  assert.equal(json('zero', 'schedule', 'status').state, 'scheduled');
+
   step('desktop notification script');
   const { WINDOWS_NOTIFICATION } = require('../lib/zero/rounds');
   ok(run(ps51, ['-NoProfile', '-NonInteractive', '-STA', '-Command', WINDOWS_NOTIFICATION], {
@@ -160,6 +169,9 @@ try {
   assert.doesNotMatch(left, /00system/);
   assert.equal(json('zero', 'schedule', 'off').state, 'unscheduled');
   assert.equal(json('zero', 'schedule', 'status').state, 'unscheduled');
+  assert.equal(json('zero', 'schedule', 'on', '--root', second).state, 'scheduled');
+  assert.equal(json('zero', 'schedule', 'status', '--root', second).state, 'scheduled');
+  assert.equal(json('zero', 'schedule', 'off', '--root', second).state, 'unscheduled');
   console.log('\nWindows install: all steps passed');
 } finally {
   spawnSync('schtasks', ['/Delete', '/TN', '00system-zero-rounds', '/F'], { stdio: 'ignore' });

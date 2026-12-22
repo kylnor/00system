@@ -216,12 +216,50 @@ test('Windows daily rounds register, report and remove a Task Scheduler task', t
   assert.equal(schedule('status').state, 'scheduler_error');
   assert.equal(schedule('off').state, 'scheduler_error');
   const failed = schedule('on', { runner: () => ({ status: 1, stdout: '', stderr: 'Access is denied.' }) });
-  assert.equal(failed.state, 'files_written_only');
+  assert.equal(failed.state, 'scheduler_error');
   assert.match(failed.scheduler_error, /Access is denied/);
 
   const percent = makeVault(t, 'my 100% vault');
   assert.throws(() => scheduleRounds(percent.root, 'on', { platform: 'win32', homeDir: base, runner }), /cannot run a path containing %/);
   assert.throws(() => scheduleRounds(root, 'on', { platform: 'freebsd', homeDir: base }), /not supported on freebsd/);
+});
+
+test('one vault never reports, replaces or removes the daily task of another', t => {
+  const first = makeVault(t, "Zo\u00eb's vault");
+  const second = makeVault(t);
+  let task = null;
+  const runner = (command, args) => {
+    if (args[0] === '/Create') task = fs.readFileSync(args[args.indexOf('/XML') + 1]).toString('utf16le');
+    if (args[0] === '/Delete') task = null;
+    // Accented letters do not survive the console code page.
+    const stdout = args[0] === '/Query' && args.includes('/TN') ? (task || '').replace(/[^\0-\x7f]/g, '?') : '';
+    return { status: args.includes('/TN') && args[0] === '/Query' && !task ? 1 : 0, stdout, stderr: '' };
+  };
+  const schedule = ({ root }, action) => scheduleRounds(root, action, { platform: 'win32', homeDir: first.base, runner });
+
+  assert.equal(schedule(first, 'on').state, 'scheduled');
+  const original = task;
+  const status = schedule(second, 'status');
+  assert.equal(status.state, 'unscheduled');
+  assert.equal(path.basename(status.configured_root), "Zo\u00eb's vault");
+  const refused = schedule(second, 'on');
+  assert.equal(refused.state, 'scheduler_error');
+  assert.match(refused.scheduler_error, /already run for another vault/);
+  assert.equal(schedule(second, 'off').state, 'unscheduled');
+  assert.equal(task, original);
+
+  assert.equal(schedule(first, 'status').state, 'scheduled');
+  assert.equal(schedule(first, 'on').state, 'scheduled', 'the same vault can change its own task');
+  fs.rmSync(first.root, { recursive: true });
+  assert.equal(schedule(second, 'status').state, 'unscheduled');
+  assert.equal(schedule(second, 'on').state, 'scheduled', 'a task left by a deleted vault is replaced');
+  assert.equal(schedule(second, 'off').state, 'unscheduled');
+  assert.equal(task, null);
+
+  task = '<Task><Description>Something else</Description></Task>';
+  assert.match(schedule(second, 'on').scheduler_error, /not created by 00system/);
+  assert.equal(schedule(second, 'off').state, 'unscheduled');
+  assert.ok(task);
 });
 
 test('setup finds Windows installs and recognises a OneDrive vault path', t => {

@@ -82,6 +82,8 @@ Normal engine activity does not trigger false drift:
 
 When `00system zero schedule on` writes the OS unit/plist files but `systemctl --user` or `launchctl bootstrap` cannot activate them (for example in a headless session without a user daemon), it reports `state: "files_written_only"` with `scheduler_error` and exits non-zero rather than claiming the timer is active.
 
+Windows keeps one rounds task per user. If it belongs to another vault, `on` refuses and names that vault, `off` leaves the task alone, and `status` reports `unscheduled` with the other vault as `configured_root`.
+
 ## Clean-Window Handoff
 
 Run `00system zero --text` to get a handoff prompt and paste it into a fresh assistant thread with terminal access. The prompt runs `00system zero orient`, which loads the registered Zero identity and vault context. The ordinary Memory server keeps the caller it was started with.
