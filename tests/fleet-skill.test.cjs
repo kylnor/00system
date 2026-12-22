@@ -18,11 +18,14 @@ function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+// The first Python start on a fresh Windows machine can take more than 15 seconds.
+const PYTHON_TIMEOUT = 60_000;
+
 function runFleetPick(args) {
   return spawnSync('python3', [FLEET_PICK, ...args], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    timeout: 15_000,
+    timeout: PYTHON_TIMEOUT,
   });
 }
 
@@ -30,7 +33,7 @@ function runFleetMaint(args, opts = {}) {
   return spawnSync('python3', [FLEET_MAINT, ...args], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    timeout: 15_000,
+    timeout: PYTHON_TIMEOUT,
     ...opts,
   });
 }

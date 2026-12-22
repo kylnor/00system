@@ -369,6 +369,25 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
     assert.equal(rerun.rounds.state, 'drift');
     assert.equal(rerun.doctor.state, 'attention_needed');
 
+    // A schedule that could not be turned on is a warning with its reason, never an [ok] line.
+    const failedOutput = new PassThrough();
+    const failed = await runSetupWizard({
+      yes: true,
+      root: expectedLocalVault,
+      backup: 'skip',
+      connect: 'skip',
+      schedule: true,
+      homeDir: fakeHome,
+      platform: 'darwin',
+      envInfo: envSnapshot,
+      output: failedOutput,
+      scheduleImpl: () => ({ state: 'scheduler_error', scheduler_error: 'Access is denied.' }),
+    });
+    assert.equal(failed.state, 'partial');
+    const failedText = String(failedOutput.read());
+    assert.match(failedText, /\[warn\] Morning rounds are not scheduled: Access is denied\./);
+    assert.doesNotMatch(failedText, /\[ok\] Morning rounds/);
+
     // 4. Non-TTY bare `00system` prints help cleanly without blocking, and `00system setup --yes --json` runs non-interactively.
     const cliHome = path.join(base, 'cli-home');
     fs.mkdirSync(cliHome, { mode: 0o700 });
