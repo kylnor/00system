@@ -1,6 +1,6 @@
 {
   "name": "00system",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.",
   "bin": {
     "00system": "index.js"
@@ -10,6 +10,7 @@
     "lib/",
     "skills/",
     "templates/",
+    "docs/AI-INSTALL.md",
     "docs/MEMORY.md",
     "docs/ZERO.md",
     "docs/LAB.md",

@@ -25,7 +25,7 @@ jobs:
         group:
           - { name: memory, files: tests/memory.test.cjs }
           - { name: sweep, files: tests/sweep.test.cjs }
-          - { name: zero, files: tests/zero.test.cjs tests/zero-connect.test.cjs tests/voices-setup.test.cjs tests/status.test.cjs }
+          - { name: zero, files: tests/zero.test.cjs tests/zero-connect.test.cjs tests/voices-setup.test.cjs tests/easy-setup.test.cjs tests/status.test.cjs }
           - { name: tools, files: tests/lab.test.cjs tests/map.test.cjs tests/gateway.test.cjs tests/fleet-skill.test.cjs tests/node-runtime.test.cjs tests/recovery-size.test.cjs tests/windows.test.cjs }
     steps:
       - uses: actions/checkout@v4
@@ -52,3 +52,21 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node tests/windows-install.cjs
+
+  # The one-line installers on a machine with no usable Node.js, then again over an existing install.
+  installer:
+    name: installer / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm pack
+      - if: runner.os == 'Linux'
+        run: docker run --rm -v "$PWD:/src:ro" debian:stable-slim bash /src/tests/installer-linux.sh
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: .\tests\installer-windows.ps1

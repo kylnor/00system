@@ -30,9 +30,10 @@ const { version } = require('./package.json');
 const TOP_USAGE = `00system v${version} - Local Markdown memory vault, Zero housekeeper & quarantine lab
 
 Usage:
-  00system                               Run Zero's interactive first-time setup (when unconfigured in a terminal)
+  00system setup                         Set up memory and connect the AI apps on this computer (alias: start)
+  00system fix                           Find problems, repair the safe ones and explain the rest
+  00system setup --advanced              Choose the vault folder, voice, backups and connections yourself
   00system status [--json]               Check memory, configuration, prior rounds and optional backup
-  00system setup [options]               Run Zero's guided setup wizard anytime (alias: start)
   00system init [--root <path>] [--synth <name>] [--owner <name>] [--voice <preset>] [--strict] [--force]
   00system voices <list|show|apply>      Browse or apply optional voice presets for crew/<synth>/voice.md
   00system memory <command> [options]    Local Markdown vault & MCP server (alias: vault)
@@ -62,7 +63,7 @@ async function run() {
     }
     process.stdout.write(TOP_USAGE);
     if (configured && process.stdout.isTTY) {
-      process.stdout.write(`\nConfigured vault: ${configured}\nRun \`00system setup\` to reconfigure or \`00system zero doctor\` to check health.\n`);
+      process.stdout.write(`\nConfigured vault: ${configured}\nRun \`00system fix\` if something is not working.\n`);
     }
     return;
   }
@@ -81,6 +82,11 @@ async function run() {
   if (command === 'setup' || command === 'start') {
     const { main } = require('./lib/zero/cli');
     await main(['setup', ...args]);
+    return;
+  }
+  if (command === 'fix') {
+    const { main } = require('./lib/zero/cli');
+    await main(['fix', ...args]);
     return;
   }
   if (command === 'voices') {
