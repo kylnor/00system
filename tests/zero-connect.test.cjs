@@ -83,7 +83,7 @@ test('connectLocal wires a real vault and CLI local --dry-run succeeds', () => {
       '--root', vaultRoot,
       '--harnesses', 'claude',
       '--dry-run',
-    ], { encoding: 'utf8', env: { ...process.env, HOME: dir } });
+    ], { encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
     assert.equal(cliRes.status, 0, cliRes.stderr);
     const parsed = JSON.parse(cliRes.stdout);
     assert.equal(parsed.state, 'dry_run');
@@ -213,7 +213,19 @@ test('connectSsh fails closed when SSH MCP probe fails', () => {
   }
 });
 
-test('connectSsh (prompt mode) safely shell-quotes special characters in HOME and executes cleanly', () => {
+test('connectSsh (prompt mode) is refused on native Windows', {
+  skip: process.platform !== 'win32' && 'Windows only',
+}, () => {
+  assert.throws(() => connectSsh('alice@vaultbox', {
+    remoteRoot: '/home/alice/00system-vault',
+    mode: 'prompt',
+    spawnImpl: () => assert.fail('must refuse before contacting the host'),
+  }), /does not run on native Windows/);
+});
+
+test('connectSsh (prompt mode) safely shell-quotes special characters in HOME and executes cleanly', {
+  skip: process.platform === 'win32' && 'prompt mode writes a bash or zsh startup file',
+}, () => {
   const base = tmpDir('00sys-ssh-prompt-');
   const home = path.join(base, "my 'home' $UNEXPANDED dir");
   fs.mkdirSync(home, { recursive: true });
@@ -455,6 +467,10 @@ test('zero connect CLI rejects missing flag value before --dry-run and validates
     '--dry-run',
   ], { encoding: 'utf8' });
   assert.notEqual(promptWithEmptyHarnesses.status, 0);
+  if (process.platform === 'win32') {
+    assert.match(promptWithEmptyHarnesses.stderr, /does not run on native Windows/);
+    return;
+  }
   assert.match(promptWithEmptyHarnesses.stderr, /only valid with `--mode always`/);
 
   const okDryRun = spawnSync(process.execPath, [

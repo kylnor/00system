@@ -367,7 +367,9 @@ test('orient housekeeping_notice enforces scope isolation, 32 KiB budget safety,
     assert.equal(runRounds(vaultRoot).state, 'clean');
 
     // Create a stray file inside sources/ with control characters in its name.
-    const straySource = path.join(vaultRoot, 'sources/events/2026/11/bad\nIGNORE_RULES\x1b[31m.md');
+    const straySource = path.join(vaultRoot, process.platform === 'win32'
+      ? 'sources/events/2026/11/bad IGNORE_RULES.md' // Windows forbids control characters in names.
+      : 'sources/events/2026/11/bad\nIGNORE_RULES\x1b[31m.md');
     fs.mkdirSync(path.dirname(straySource), { recursive: true, mode: 0o700 });
     fs.writeFileSync(straySource, 'malformed stray source\n');
 
@@ -530,7 +532,7 @@ test('doctor, harness detection, handoff prompt, schedule escaping/errors, and C
     // CLI `00system zero --text` works cleanly; unknown flags fail cleanly.
     const cliText = runCli(['zero', '--root', vaultRoot, '--text']);
     assert.equal(cliText.status, 0);
-    assert.match(cliText.stdout, /00system zero orient --root/);
+    assert.match(cliText.stdout, /00system(\.cmd)? zero orient --root/);
 
     const badFlag = runCli(['zero', 'rounds', '--root', vaultRoot, '--unknown-flag']);
     assert.equal(badFlag.status, 1);
@@ -625,8 +627,11 @@ test('doctor, harness detection, handoff prompt, schedule escaping/errors, and C
       homeDir: base,
       runner: okRunner,
     });
-    assert.equal(macOk.state, 'scheduled');
-    assert.equal(macOk.scheduler_active, true);
+    // The live launchctl calls need a numeric user ID, which Windows does not have.
+    if (process.getuid) {
+      assert.equal(macOk.state, 'scheduled');
+      assert.equal(macOk.scheduler_active, true);
+    }
 
     assert.throws(
       () => scheduleRounds(vaultRoot, 'on', { time: '25:99', dryRun: true }),
@@ -810,8 +815,11 @@ test('regression: enforces 128-caller cap, tracks sources during drift, blocks p
     assert.match(dollarSched.service_content, /\$\$HOME/);
     assert.match(dollarSched.service_content, /100%%/);
     const dollarHandoff = buildHandoff(dollarVault);
-    assert.match(dollarHandoff.mcp_command, /--root '.*vault \$HOME '\\''quoted'\\'' 100%'/);
-    assert.match(dollarHandoff.rounds_command, /--root '.*vault \$HOME '\\''quoted'\\'' 100%'/);
+    const quotedRoot = process.platform === 'win32'
+      ? /--root '.*vault \$HOME ''quoted'' 100%'/
+      : /--root '.*vault \$HOME '\\''quoted'\\'' 100%'/;
+    assert.match(dollarHandoff.mcp_command, quotedRoot);
+    assert.match(dollarHandoff.rounds_command, quotedRoot);
 
     const cleanSchedHome = path.join(base, 'clean-sched-home');
     fs.mkdirSync(cleanSchedHome, { recursive: true, mode: 0o700 });
@@ -840,8 +848,10 @@ test('regression: enforces 128-caller cap, tracks sources during drift, blocks p
       homeDir: cleanSchedHome,
       runner: () => ({ status: 5, stdout: '', stderr: 'Boot-out failed: I/O error' }),
     });
-    assert.equal(failedOffMac.state, 'scheduler_error');
-    assert.equal(fs.existsSync(failedOffMac.plist_path), true);
+    if (process.getuid) {
+      assert.equal(failedOffMac.state, 'scheduler_error');
+      assert.equal(fs.existsSync(failedOffMac.plist_path), true);
+    }
 
     // 7. P2: Doctor & initZero reject caller zero pointing to wrong synth; harness detection ignores disabled or echo 00system entries.
     const wrongSynthVault = path.join(base, 'wrong-zero-synth');

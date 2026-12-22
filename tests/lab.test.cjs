@@ -1,11 +1,16 @@
 'use strict';
 
-const test = require('node:test');
+const nodeTest = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, spawn } = require('node:child_process');
+
+// The lab does not run on native Windows; tests/windows.test.cjs covers the refusal.
+const test = process.platform === 'win32'
+  ? (name, ...rest) => nodeTest(name, { skip: 'not supported on native Windows' }, rest.at(-1))
+  : nodeTest;
 
 const { scanDirectory, sanitizeForAgentJson } = require('../lib/lab/scanner');
 const { detectRuntime, guardSecretSource, isVolumeMissingResult, inspectTarget, openShell } = require('../lib/lab/container');

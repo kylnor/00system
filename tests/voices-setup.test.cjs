@@ -168,7 +168,7 @@ test('voice init, apply guards, Zero protection, pinned strict vaults, orient bu
     fs.writeFileSync(outsideTarget, 'outside', { mode: 0o600 });
     fs.rmSync(path.join(symVault, 'crew/assistant/voice.md'));
     fs.symlinkSync(outsideTarget, path.join(symVault, 'crew/assistant/voice.md'));
-    assert.throws(() => applyVoice(symVault, 'quiet-specialist', { force: true }), /Symbolic links/);
+    assert.throws(() => applyVoice(symVault, 'quiet-specialist', { force: true }), /Symbolic links|escapes the vault root/);
 
     // 5. Strict pinned vault reports pin_required: true after applying a voice.
     const strictVault = path.join(strictBase, 'strict-voiced');
@@ -183,7 +183,7 @@ test('voice init, apply guards, Zero protection, pinned strict vaults, orient bu
     // 6. CLI commands: top-level `00system voices` and `00system zero voices` + `memory connect --voice`.
     const fakeHome = path.join(base, 'fake-home');
     fs.mkdirSync(fakeHome, { mode: 0o700 });
-    const cliEnv = { HOME: fakeHome, 'ZEROSYSTEM_CONFIG': path.join(fakeHome, '.config/00system/config.json') };
+    const cliEnv = { HOME: fakeHome, USERPROFILE: fakeHome, 'ZEROSYSTEM_CONFIG': path.join(fakeHome, '.config/00system/config.json') };
 
     const listCli = runCli(['voices', 'list', '--text'], cliEnv);
     assert.equal(listCli.status, 0, listCli.stderr);
@@ -372,7 +372,7 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
     // 4. Non-TTY bare `00system` prints help cleanly without blocking, and `00system setup --yes --json` runs non-interactively.
     const cliHome = path.join(base, 'cli-home');
     fs.mkdirSync(cliHome, { mode: 0o700 });
-    const cliEnv = { HOME: cliHome, 'ZEROSYSTEM_CONFIG': path.join(cliHome, '.config/00system/config.json') };
+    const cliEnv = { HOME: cliHome, USERPROFILE: cliHome, 'ZEROSYSTEM_CONFIG': path.join(cliHome, '.config/00system/config.json') };
     const bareNonTty = runCli([], cliEnv);
     assert.equal(bareNonTty.status, 0, bareNonTty.stderr);
     assert.match(bareNonTty.stdout, /00system setup/);
@@ -397,7 +397,7 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
     assert.deepEqual(parsedNonInt.connected, []);
     assert.deepEqual(fs.readdirSync(path.join(cliHome, 'Dropbox')), []);
     assert.deepEqual(fs.readdirSync(path.join(cliHome, '.codex')), []);
-    assert.match(parsedNonInt.handoff_prompt, /00system zero orient --root/);
+    assert.match(parsedNonInt.handoff_prompt, /00system(\.cmd)? zero orient --root/);
     const orientation = runCli(['zero', 'orient', '--root', nonIntVault], cliEnv);
     assert.equal(orientation.status, 0, orientation.stderr);
     const zeroOrientation = JSON.parse(orientation.stdout);
@@ -458,9 +458,10 @@ test('interactive Zero setup wizard: cloud-vault guardrail, T3 Code recommendati
 
 test('npm pack allowlist ships runtime, templates/voices, docs, and excludes tests', () => {
   const packed = spawnSync('npm', ['pack', '--dry-run', '--json'], {
+    shell: process.platform === 'win32', // npm is a .cmd file there
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    timeout: 15_000,
+    timeout: 60_000,
   });
   assert.equal(packed.status, 0, packed.stderr);
   const info = JSON.parse(packed.stdout);
@@ -485,7 +486,7 @@ test('pre-launch polish: clean stderr without --no-warnings, init cloud guard, d
   try {
     const fakeHome = path.join(base, 'home');
     fs.mkdirSync(fakeHome, { mode: 0o700 });
-    const env = { ...process.env, HOME: fakeHome, ZEROSYSTEM_CONFIG: path.join(fakeHome, '.config/00system/config.json') };
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, ZEROSYSTEM_CONFIG: path.join(fakeHome, '.config/00system/config.json') };
 
     // 1. Bare node index.js invocations (without --no-warnings=ExperimentalWarning) emit zero SQLite ExperimentalWarning noise.
     for (const args of [['zero', '--help'], ['memory', '--help'], ['voices', 'list', '--text']]) {
@@ -526,17 +527,19 @@ test('pre-launch polish: clean stderr without --no-warnings, init cloud guard, d
     assert.notEqual(protoMem.status, 0);
     assert.match(protoMem.stderr, /Unknown memory command: constructor/);
 
+    // The lab stops before reading its arguments on native Windows.
+    const labError = pattern => process.platform === 'win32' ? /does not run on native Windows/ : pattern;
     const protoLab = runCli(['lab', 'constructor', '--x'], env);
     assert.notEqual(protoLab.status, 0);
-    assert.match(protoLab.stderr, /Unknown lab command: constructor/);
+    assert.match(protoLab.stderr, labError(/Unknown lab command: constructor/));
 
     const badLabInspect = runCli(['lab', 'inspect', '--net', emptyConnectVault], env);
     assert.notEqual(badLabInspect.status, 0);
-    assert.match(badLabInspect.stderr, /Unknown option for `00system lab inspect`: --net/);
+    assert.match(badLabInspect.stderr, labError(/Unknown option for `00system lab inspect`: --net/));
 
     const badLabShell = runCli(['lab', 'shell', '--json', emptyConnectVault], env);
     assert.notEqual(badLabShell.status, 0);
-    assert.match(badLabShell.stderr, /Unknown option for `00system lab shell`: --json/);
+    assert.match(badLabShell.stderr, labError(/Unknown option for `00system lab shell`: --json/));
 
     // 5b. Commands that actually load `node:sqlite` also emit empty stderr without `--no-warnings=ExperimentalWarning`.
     for (const args of [

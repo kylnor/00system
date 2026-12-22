@@ -25,7 +25,7 @@ Core operating rules:
 | `00system zero init [--root <path>] [--force]` | Add `crew/zero/{soul,voice}.md` and register the `zero` caller in an existing vault | 0 |
 | `00system zero rounds [--root <path>] [--accept-baseline] [--notify] [--backup <dir>] [--max-backup-age <days>] [--quiet]` | Deterministic drift check across `atlas/`, `sources/`, and `crew/` | 0 |
 | `00system zero doctor [--root <path>] [--fix-safe] [--backup <dir>]` | Combined check of vault health, rounds, Zero setup, and connected harnesses (`--fix-safe` rebuilds only disposable SQLite FTS5) | 0 |
-| `00system zero schedule <on\|off\|status> [--root <path>] [--time 08:00] [--notify] [--dry-run]` | Manage the daily OS timer (`systemd --user` on Linux, `launchd` on macOS, `schtasks` command on Windows) | 0 |
+| `00system zero schedule <on\|off\|status> [--root <path>] [--time 08:00] [--notify] [--dry-run]` | Manage the daily OS timer (`systemd --user` on Linux, `launchd` on macOS, Task Scheduler on Windows) | 0 |
 | `00system zero connect local [--root <path>] [--harnesses <list>] [--caller <name>] [--capture] [--dry-run]` | Wire and verify local CLI harnesses (`claude`, `codex`, `antigravity`) | 0 |
 | `00system zero connect ssh <user@host> --remote-root <path> [--mode always\|prompt] [--identity <path>] [--dry-run]` | Verify live SSH MCP handshake and wire another machine (always-on or interactive *"connect or keep separate?"* prompt) | 0 |
 | `00system zero connect web <claude\|chatgpt\|gemini> [--host <domain>] [--redirect-uri <https-uri>] [--receipt <path>] [--token-env <path>] [--dry-run]` | Verify remote gateway and wire Claude.ai, ChatGPT, or Gemini Web (adds Gemini's redirect URI to Cloudflare Access and registers a `client_secret_post` OAuth client) | 0 |
@@ -75,12 +75,14 @@ Normal engine activity does not trigger false drift:
 ### How drift reaches the owner at zero background cost
 
 1. **Default (0 background LLM tokens):** When `.00system/rounds-report.json` exists with `state: "drift"`, `orient()` attaches a single compact `housekeeping_notice` field (under 360 bytes, omitted if identity files leave no budget headroom, with paths outside the caller's scopes redacted) pointing the owner to open Zero in a clean window. When the house is clean, the report file does not exist and `orient()` emits zero extra bytes.
-2. **Optional desktop ping (0 LLM tokens):** Pass `--notify` to `00system zero rounds` (or `00system zero schedule on --notify`) to send a native desktop notification (`notify-send` on Linux, `osascript` on macOS) only when exit code `2` occurs.
+2. **Optional desktop ping (0 LLM tokens):** Pass `--notify` to `00system zero rounds` (or `00system zero schedule on --notify`) to send a native desktop notification (`notify-send` on Linux, `osascript` on macOS, a tray notification on Windows) only when exit code `2` occurs.
 3. **Resolving drift:** Open Zero in a clean window (`00system zero --text`). Zero reads `.00system/rounds-report.json` (which caps stored findings at 250 while preserving exact `count`) directly instead of scanning the vault. For each item, the owner chooses to either restore from backup, re-approve (`00system memory approve … --yes`), re-pin (`00system memory pin`), or acknowledge intentional local changes (`00system zero rounds --accept-baseline`).
 
 `--accept-baseline` clears baseline-diff findings (`deleted`, `outside_edit`, `crew_changed`, `crew_added`, `baseline_corrupt`) after owner review, but refuses to silence active integrity blockers (`pin_drift`, `reviewed_drift`, `quarantined`, `untracked_file`, `oversized_file`, `identity_missing`, `identity_issue`, `layout_issue`).
 
 When `00system zero schedule on` writes the OS unit/plist files but `systemctl --user` or `launchctl bootstrap` cannot activate them (for example in a headless session without a user daemon), it reports `state: "files_written_only"` with `scheduler_error` and exits non-zero rather than claiming the timer is active.
+
+Windows keeps one rounds task per user. If it belongs to another vault, `on` refuses and names that vault, `off` leaves the task alone, and `status` reports `unscheduled` with the other vault as `configured_root`.
 
 ## Clean-Window Handoff
 

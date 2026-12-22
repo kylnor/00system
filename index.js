@@ -44,6 +44,12 @@ Usage:
 Run \`00system memory --help\`, \`00system zero --help\`, \`00system lab --help\`, or \`00system map --help\` for subcommands.
 `;
 
+function requirePosix(feature, args) {
+  if (args.length && !args.includes('--help') && !args.includes('-h')) {
+    require('./lib/platform').assertNotNativeWindows(feature);
+  }
+}
+
 async function run() {
   const [command, ...args] = process.argv.slice(2);
   if (!command) {
@@ -93,6 +99,7 @@ async function run() {
     return;
   }
   if (command === 'gateway') {
+    requirePosix('The remote gateway', args);
     const { main } = require('./lib/gateway/cli');
     await main(args);
     return;
@@ -103,6 +110,7 @@ async function run() {
     return;
   }
   if (command === 'lab') {
+    requirePosix('The quarantine lab', args);
     const { main } = require('./lib/lab/cli');
     await main(args);
     return;

@@ -931,7 +931,7 @@ test('hook and sweep serialize on one lock: a hook racing the publish cannot tak
     const link = fs.linkSync;
     let refused = null;
     fs.linkSync = (from, to) => {
-      if (refused === null && String(to).includes('/sources/events/')) {
+      if (refused === null && String(to).replaceAll('\\', '/').includes('/sources/events/')) {
         refused = false;
         // A hook for the same turn of the same session arrives while the sweep publishes.
         try {
@@ -1137,7 +1137,7 @@ test('a collided publish stays retryable; a record deleted by hand is imported a
     // Something takes the record name between the existence check and the publish.
     const link = fs.linkSync;
     fs.linkSync = (from, to) => {
-      if (String(to).includes('/sources/events/')) fs.writeFileSync(to, 'synthetic occupant', { flag: 'wx' });
+      if (String(to).replaceAll('\\', '/').includes('/sources/events/')) fs.writeFileSync(to, 'synthetic occupant', { flag: 'wx' });
       return link(from, to);
     };
     let collided;

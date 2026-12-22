@@ -62,6 +62,7 @@ test('zero-fleet-management skill has valid frontmatter, self-contained files, a
     }
   }
 
+  if (process.platform === 'win32') return; // Windows has no executable bit.
   const mode = fs.statSync(FLEET_PICK).mode;
   assert.ok((mode & 0o111) !== 0, 'scripts/fleet-pick.py must be executable');
   const maintMode = fs.statSync(FLEET_MAINT).mode;
@@ -76,9 +77,10 @@ test('fleet.example.json is valid and ships in npm pack allowlist', () => {
   assert.deepEqual(cfg.hosts.map(h => h.name).sort(), ['builder-1', 'hub', 'mac-workstation']);
 
   const packed = spawnSync('npm', ['pack', '--dry-run', '--json'], {
+    shell: process.platform === 'win32', // npm is a .cmd file there
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    timeout: 15_000,
+    timeout: 60_000,
   });
   assert.equal(packed.status, 0, packed.stderr);
   const info = JSON.parse(packed.stdout);
@@ -316,7 +318,9 @@ test('fleet-maint.py defaults to read-only, gates apt to Debian/Ubuntu, classifi
   }
 });
 
-test('fleet-maint.py macOS probe reports outdated brew packages and non-zero probe failures instead of false all-clear', () => {
+test('fleet-maint.py macOS probe reports outdated brew packages and non-zero probe failures instead of false all-clear', {
+  skip: process.platform === 'win32' && 'the probe commands are stubbed with shell scripts',
+}, () => {
   const tmp = tempDir('00system-fleet-mac-probe-');
   try {
     const cfgPath = path.join(tmp, 'mac.json');
