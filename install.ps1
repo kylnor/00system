@@ -95,7 +95,9 @@ param([switch]$NoSetup)
     $node = if ($found) { $found.Source } else { $null }
     $npm = if ($node) { Join-Path (Split-Path $node) 'npm.cmd' } else { $null }
     $folder = $null
-    if ((Test-Node $node) -and (Test-Path -LiteralPath $npm)) {
+    # An earlier private install is updated in place, so there is never a second copy.
+    $mine = Test-Path -LiteralPath (Join-Path $private '00system.cmd')
+    if (-not $mine -and (Test-Node $node) -and (Test-Path -LiteralPath $npm)) {
       $folder = "$(Invoke-Program $npm @('prefix', '-g') | Select-Object -Last 1)".Trim()
       try {
         New-Item -ItemType Directory -Force -Path $folder | Out-Null

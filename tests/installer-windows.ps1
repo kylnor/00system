@@ -38,7 +38,7 @@ if ($LASTEXITCODE -ne 0) { throw 'fix failed' }
 Write-Host '== the pasted one-liner, with the questions answered by nobody'
 $out = '' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw '$script' | iex; 'window still open'"
 $out
-if ($out -contains 'Downloading' -or $out -notcontains 'window still open') { throw 'second run went wrong' }
+if ("$out" -match 'Downloading' -or $out -notcontains 'window still open') { throw 'second run went wrong' }
 if ($out -notcontains "Next, run: $expected setup") { throw 'no next step' }
 if ((Read-UserPath) -ne $saved) { throw 'PATH changed twice' }
 

@@ -24,6 +24,10 @@ grep -q '^Next, run: ' /tmp/out2
 ! grep -q 'Downloading' /tmp/out2
 [ "$before" = "$(cksum < ~/.bashrc)" ]
 "$app" fix
+# Another usable Node.js that appears later does not cause a second copy.
+mkdir -p ~/other && cp -a ~/.local/share/00system/node/. ~/other/
+PATH="$HOME/other/bin:$PATH" sh /src/install.sh --no-setup | grep -Fx "Command: $app"
+[ ! -e ~/other/lib/node_modules/00system ]
 if sh /src/install.sh --nonsense 2>/dev/null; then exit 1; fi
 echo INSTALLER_OK
 T

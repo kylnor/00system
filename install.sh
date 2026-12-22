@@ -100,6 +100,9 @@ main() {
     node="$base/node/bin/node"; npm="$base/node/bin/npm"
   fi
 
+  # An earlier private install is updated in place, so there is never a second copy.
+  if [ -e "$base/app/lib/node_modules/00system/index.js" ]; then prefix=; fi
+
   if [ -n "$prefix" ]; then
     app="$prefix/bin/00system"
   else
