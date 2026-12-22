@@ -83,7 +83,7 @@ test('connectLocal wires a real vault and CLI local --dry-run succeeds', () => {
       '--root', vaultRoot,
       '--harnesses', 'claude',
       '--dry-run',
-    ], { encoding: 'utf8', env: { ...process.env, HOME: dir } });
+    ], { encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
     assert.equal(cliRes.status, 0, cliRes.stderr);
     const parsed = JSON.parse(cliRes.stdout);
     assert.equal(parsed.state, 'dry_run');
@@ -467,6 +467,10 @@ test('zero connect CLI rejects missing flag value before --dry-run and validates
     '--dry-run',
   ], { encoding: 'utf8' });
   assert.notEqual(promptWithEmptyHarnesses.status, 0);
+  if (process.platform === 'win32') {
+    assert.match(promptWithEmptyHarnesses.stderr, /does not run on native Windows/);
+    return;
+  }
   assert.match(promptWithEmptyHarnesses.stderr, /only valid with `--mode always`/);
 
   const okDryRun = spawnSync(process.execPath, [

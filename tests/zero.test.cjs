@@ -532,7 +532,7 @@ test('doctor, harness detection, handoff prompt, schedule escaping/errors, and C
     // CLI `00system zero --text` works cleanly; unknown flags fail cleanly.
     const cliText = runCli(['zero', '--root', vaultRoot, '--text']);
     assert.equal(cliText.status, 0);
-    assert.match(cliText.stdout, /00system zero orient --root/);
+    assert.match(cliText.stdout, /00system(\.cmd)? zero orient --root/);
 
     const badFlag = runCli(['zero', 'rounds', '--root', vaultRoot, '--unknown-flag']);
     assert.equal(badFlag.status, 1);
