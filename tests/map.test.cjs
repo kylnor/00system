@@ -510,3 +510,38 @@ test('security and extraction edge cases: symlinks, .env refusal, aliased export
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('00system map cites the line an import sits on and keeps default output out of git status', () => {
+  const dir = tempDir();
+  try {
+    writeFiles(dir, {
+      'src/a.ts': 'export const a = 1;\nexport const b = 2;\n',
+      'src/adjacent.ts': "import fs from 'node:fs';\nimport { a } from './a';\nexport const x = [fs, a];\n",
+      'src/spaced.ts': "const y = 1;\n\n\nimport { a } from './a';\nexport const x = [y, a];\n",
+      'src/after-comment.ts': "// one\n// two\nimport { a } from './a';\nexport const x = a;\n",
+      'src/same-line.ts': "const y = 1; import { a } from './a';\nexport const x = [y, a];\n",
+      'src/reexport.ts': "const y = 1;\n\nexport { a } from './a';\nexport const x = y;\n",
+    });
+    initGitRepo(dir);
+    const cwd = tempDir();
+    try {
+      const build = runCli(['map', 'build', dir], cwd);
+      assert.equal(build.status, 0, build.stderr);
+      const res = runCli(['map', 'callers', 'src/a.ts', '--repo', dir, '--json'], cwd);
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout).callers.map(c => c.location).sort(), [
+        'src/adjacent.ts:2',
+        'src/after-comment.ts:3',
+        'src/reexport.ts:3',
+        'src/same-line.ts:1',
+        'src/spaced.ts:4',
+      ]);
+      const status = execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' });
+      assert.equal(status, '');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
