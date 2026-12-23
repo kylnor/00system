@@ -20,7 +20,9 @@ Core operating rules:
 
 | Command | Purpose | LLM Tokens |
 |---|---|---|
-| `00system` (or `00system setup`) | Interactive Zero-guided first-time setup wizard (tool detection, T3 Code recommendation, cloud-vault guardrail, optional voice catalog, cloud backups, harness connect, and daily rounds) | 0 |
+| `00system setup` (or bare `00system` before a vault exists) | Two-question setup: asks for a name and whether to save conversations, connects the AI apps it finds, checks that each connection answers, and turns on daily rounds | 0, or 1 if a connection failed |
+| `00system setup --advanced` | Zero-guided wizard for the vault path, names, voice, backups, connections, capture and schedule | 0, or 1 on partial failure |
+| `00system fix [--root <path>] [--json]` | Rebuilds the search index, restores missing Zero files, repairs broken connections to this vault, and explains anything else. Never accepts drift | 0, or 1 if something needs attention |
 | `00system zero [--root <path>] [request...] [--text]` | Print a clean-window handoff prompt (and any pending rounds summary) | 0 |
 | `00system zero init [--root <path>] [--force]` | Add `crew/zero/{soul,voice}.md` and register the `zero` caller in an existing vault | 0 |
 | `00system zero rounds [--root <path>] [--accept-baseline] [--notify] [--backup <dir>] [--max-backup-age <days>] [--quiet]` | Deterministic drift check across `atlas/`, `sources/`, and `crew/` | 0 |
@@ -35,7 +37,7 @@ Core operating rules:
 
 ## Guided First-Time Setup and Cloud Storage Guidance
 
-Running bare `00system` in an interactive terminal before a vault is configured (or `00system setup` anytime) starts Zero's guided onboarding flow:
+Running `00system setup --advanced` starts Zero's guided onboarding flow:
 
 - Detects installed tools (T3 Code, Claude Code, Codex, Antigravity/Gemini, Docker) and recommends **T3 Code** as an optional desktop hub that keeps working threads separate from Zero's maintenance window.
 - Keeps the live vault on local disk (default `~/00system-vault`) and actively warns against placing a live vault inside iCloud Drive, Google Drive, Dropbox, or OneDrive (where SQLite WAL, atomic lockfiles, and `.icloud` eviction stubs cause corruption or false drift), and offers a separate backup choice. It skips backups by default. A snapshot copies readable vault files, including captured conversations, to the destination you choose.
@@ -43,7 +45,7 @@ Running bare `00system` in an interactive terminal before a vault is configured 
 
 ## Optional Voice Catalog
 
-Voice presets live in [templates/voices/](../templates/voices/catalog.json) and are strictly optional. Every synth works cleanly with the starter `voice.md` or a custom hand-written file. Presets supply communication register, structure, and habits only, while keeping the synth's identity, rules, and trust boundaries anchored in `soul.md` and `shared.md`. You can also pass `--voice <id>` directly to `00system init` or `00system memory connect`. For scripted setup, pass `--yes` for the default local setup, `--connect` to select harnesses, `--capture` to add supported hooks, and `--backup` with a destination to make a snapshot.
+Voice presets live in [templates/voices/](../templates/voices/catalog.json) and are strictly optional. Every synth works cleanly with the starter `voice.md` or a custom hand-written file. Presets supply communication register, structure, and habits only, while keeping the synth's identity, rules, and trust boundaries anchored in `soul.md` and `shared.md`. You can also pass `--voice <id>` directly to `00system init` or `00system memory connect`. For the two-question setup without prompts, pass `--name` with `--capture` or `--no-capture`. For scripted setup that connects and schedules only what you list, pass `--yes` for the default local setup, `--connect` to select harnesses, `--capture` to add supported hooks, and `--backup` with a destination to make a snapshot.
 
 ## Daily Rounds (Zero-Token Drift Detection)
 

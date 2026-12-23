@@ -2,47 +2,84 @@
 
 A local Markdown memory vault, Zero housekeeper, and quarantine lab for AI coding tools.
 
-The CLI runs on Linux, macOS, and Windows 10 or 11. On Windows, Memory, capture, Zero and daily rounds run natively. The quarantine lab, the remote gateway and `zero connect ssh --mode prompt` need Linux or macOS (WSL 2 works too). Use Node.js 22.16.0 or later in the 22.x line, or Node.js 24 or newer, with SQLite FTS5 enabled. Official Node 23 builds lack FTS5. Setup checks support before creating a vault. No LLM API keys are required.
+Your AI apps each forget what you told the others. 00system gives Claude, Codex and Gemini one shared memory, kept as plain files on your computer. It needs no API keys and no administrator rights.
 
-## Quick start
+## Install
 
-```bash
-npm install -g 00system   # installs the published version
-00system --version
-00system
+Pick either way. Both run the same installer.
+
+### Ask your AI app
+
+Paste this into T3 Code, Claude Code or Codex:
+
+```text
+Set up 00system on this computer by following the instructions at https://raw.githubusercontent.com/kylnor/00system/main/docs/AI-INSTALL.md
 ```
 
-Run `00system` in an interactive terminal to set up the vault. Zero offers optional voice presets, harness connections, transcript capture, and daily drift checks. Setup skips connections, transcript capture, and backups unless you choose them.
+It asks you two questions, installs everything, and tells you what to do next.
+
+### Or paste one line
+
+**Windows** (open PowerShell from the Start menu):
+
+```powershell
+irm https://raw.githubusercontent.com/kylnor/00system/main/install.ps1 | iex
+```
+
+**macOS or Linux** (open a terminal):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kylnor/00system/main/install.sh | sh
+```
+
+Setup asks what to call you and whether to save your conversations. Then it connects the AI apps it finds, checks that each connection answers, and turns on a daily check of your memory files.
+
+### Try it
+
+1. Quit and reopen your AI apps, including T3 Code.
+2. If you chose to save conversations and use Codex, type `/hooks` in Codex and approve the 00system hooks. Codex saves nothing until you do.
+3. Tell Claude: `Remember that my favorite food is tacos.`
+4. Open a new Codex chat and ask: `Check your memory. What is my favorite food?`
+
+### If something stops working
+
+```bash
+00system fix
+```
+
+It checks everything, repairs what is safe to repair, and explains the rest.
+
+### What it does to your computer
+
+- Your memory lives in `00system-vault` in your home folder. Keep it out of OneDrive, iCloud and other synced folders, because syncing can damage a live search index.
+- If you save conversations, they are readable text files. Anyone who can open your files can read them, and an AI app sees the parts it looks up.
+- If Node.js is missing or too old, the installer downloads a private copy from nodejs.org and checks it against the published SHA-256. Any other Node.js you have is left alone.
+- On Windows, the daily check uses Task Scheduler, runs only while you are signed in, and may flash a window for a moment.
+
+### More control
+
+The CLI runs on Linux, macOS, and Windows 10 or 11. On Windows, the quarantine lab, the remote gateway and `zero connect ssh --mode prompt` need WSL 2. To install it yourself, use Node.js 22.16 or newer in the 22.x line, or Node.js 24 or newer. Official Node 23 builds lack the search feature it needs.
+
+```bash
+npm install -g 00system
+00system setup                # the two-question setup
+00system setup --advanced     # choose the folder, voice, backups, connections and schedule
+```
 
 Backups copy the vault as readable files, including any captured conversations. Choosing a cloud folder shares that copy with your sync provider.
 
-### Install on Windows
-
-1. Install the LTS version of [Node.js](https://nodejs.org) with the default options.
-2. Open **Command Prompt** from the Start menu. PowerShell blocks npm's scripts by default. If you prefer PowerShell, type `npm.cmd` and `00system.cmd` instead of `npm` and `00system`.
-3. Run these two commands and answer the questions:
-
-```bat
-npm install -g 00system
-00system
-```
-
-4. Restart Claude Code, Codex or T3 Code so it loads the Memory server.
-5. If you turned on capture for Codex, type `/hooks` in Codex (or open Settings > Hooks in its desktop app) and approve the 00system hooks. Codex skips them until you do.
-
-Keep the vault out of OneDrive. Windows often syncs Desktop and Documents there, and the default location, `00system-vault` in your user folder, avoids both. Daily rounds use Task Scheduler, run only while you are signed in, and may flash a console window for a moment.
-
-For non-interactive / scripted setup:
+For scripted setup, answer the questions with flags, or create a vault and connect nothing:
 
 ```bash
+00system setup --name "Alex" --no-capture --json
 00system init [--root ~/00system-vault] [--synth assistant] [--owner alex] [--voice amalgam]
 ```
 
-This creates your local Markdown vault (default `~/.00system/memory`), writes `.gitignore` so derived SQLite caches stay out of Git, scaffolds `crew/shared.md` plus starter `soul.md`/`voice.md` (and `crew/zero/`), and saves your default vault path in `~/.config/00system/config.json`.
+`init` creates the vault (default `~/.00system/memory`), writes `.gitignore` so derived SQLite caches stay out of Git, scaffolds `crew/shared.md` plus starter `soul.md`/`voice.md` (and `crew/zero/`), and saves your default vault path in `~/.config/00system/config.json`.
 
 ### Check the installation
 
-This guide describes the 0.3 line. Run `00system --version` and `00system --help` to see what your installation supports. The 0.2.1 package predates `zero connect`, `map`, the fleet skill, the Mission Control template and `status`. To try this checkout before publication, use `npm ci` and `node index.js --help`.
+This guide describes the 0.4 line. Run `00system --version` and `00system --help` to see what your installation supports. The two-question setup, `setup --advanced` and `fix` need 0.4.0 or newer. To try this checkout before publication, use `npm ci` and `node index.js --help`.
 
 ```bash
 00system status
