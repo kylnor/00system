@@ -2720,7 +2720,7 @@ test('a link in the middle of the path to an Antigravity brain still leads throu
 });
 
 test('sweep follow-ups: stale stage cleanup, sameFile inode check, Gemini warning row, and Antigravity attachment tags (issue #7)', () => {
-  const { sameFile } = require('../lib/vault/sweep');
+  const { sameFile, statExact } = require('../lib/vault/sweep');
   const t = setup();
   try {
     // 1. Stale stage-*.tmp files are cleaned up on non-dry-run sweep; fresh ones remain.
@@ -2753,8 +2753,13 @@ test('sweep follow-ups: stale stage cleanup, sameFile inode check, Gemini warnin
     const fixed = new Date('2026-08-01T12:00:00.000Z');
     fs.utimesSync(f1, fixed, fixed);
     fs.utimesSync(f2, fixed, fixed);
-    assert.equal(sameFile(fs.statSync(f1), fs.statSync(f2)), false);
-    assert.equal(sameFile(fs.statSync(f1), fs.statSync(f1)), true);
+    assert.equal(sameFile(statExact(f1), statExact(f2)), false);
+    assert.equal(sameFile(statExact(f1), statExact(f1)), true);
+    // Windows ids this close become the same ordinary number. Nothing else differs here.
+    const near = [0x0050000000123441n, 0x0050000000123442n];
+    assert.equal(Number(near[0]), Number(near[1]));
+    const stat = { size: 10n, mtimeNs: 1n, ctimeNs: 1n, dev: 1n };
+    assert.equal(sameFile({ ...stat, ino: near[0] }, { ...stat, ino: near[1] }), false);
 
     // 4. Antigravity T3 Code wrapper with <attached_files> after </user_request> unwraps cleanly.
     const agSource = path.join(t.base, 'ag-attach');
